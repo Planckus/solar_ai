@@ -223,6 +223,7 @@
         ${vars}
         --sai-radius: ${theme.radius};
         --sai-radius-sm: ${theme.radiusSm};
+        --ha-card-border-radius: ${theme.radiusSm};
         --sai-accent-amber: var(--warning-color);
         --sai-accent-blue: var(--info-color);
         --sai-accent-green: var(--success-color);

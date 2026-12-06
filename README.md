@@ -399,11 +399,12 @@ For installs on a Raspberry Pi / SD card, also enable the [disk-space alarm](#di
 
 ## Recent releases
 
-### v1.33.0 — the car's grid cost today, and colour themes
+### v1.33.0 — the car's grid cost today, colour themes, charger lifetime energy
 
 Per-version detail is in the [CHANGELOG](CHANGELOG.md).
 
 - **New sensor *EV grid cost today*:** what the car's charging from the grid cost today, with the kWh as an attribute. Charging from the battery or the sun is not counted.
+- **Charger lifetime energy on the FoxESS Modbus backend:** it stood still, because it only counted OCPP sessions. It now adds up the charger's power readings.
 - **Colour themes:** the *Card style* select adds five built-in themes with their own colours and shape (*Control room*, *Daylight*, *Nordic*, *High contrast*, *Glass*) next to *Native* and *Rounded*, and it is now on the dashboard's settings page under *Appearance*. Existing dashboards get the new card by running `battery_arbitrage.create_dashboard` with `force: true`.
 
 ### v1.32.5 — Vores Elnet and Elnet Midt tariffs are loaded again
@@ -1577,6 +1578,7 @@ See the [configuration reference](docs/CONFIGURATION.md) for the full reference.
 | `sensor.*_lader_status` | OCPP status from the charger |
 | `sensor.*_lader_effekt` | Live charger power (kW) |
 | `sensor.*_lader_info` | Vendor / model / firmware / serial of the charger |
+| `sensor.*_lader_livstidsenergi` | Energy the charger has delivered while Solar AI watched it (kWh, total increasing). OCPP: the sum of completed sessions. FoxESS Modbus (v1.33.0 and later): added up from the charger's power readings, accurate to a few percent; gaps over 2 minutes are not counted. |
 | `sensor.*_lader_sessions_log` | Completed session list. `sessions` attribute = last 20 sessions newest-first with `energy_kwh`, `energy_kwh_solar`, `energy_kwh_grid`, `duration_min`, `start_ts`, `end_ts`. |
 | `binary_sensor.*_ev_tilsluttet` | EV plug-in state (connected / not). Works on both the OCPP and FoxESS-Modbus backends; shown on the front-page status card's EV tile. |
 

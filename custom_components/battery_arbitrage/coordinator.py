@@ -538,6 +538,9 @@ class BatteryArbitrageCoordinator(DataUpdateCoordinator):
         # house load and never triggered the "hold the battery for the EV"
         # export suppression.
         self._ev_modbus_last_power_w: float = 0.0
+        # v1.33.0 — previous Modbus power reading for the lifetime-energy
+        # counter (see _accumulate_modbus_charger_energy).
+        self._ev_modbus_energy_last: tuple[datetime, float] | None = None
         self._ev_last_rate_assert_ts: datetime | None = None  # v0.40.2 periodic re-assert
         # v0.40.5 — OCPP desync watchdog state
         self._ev_stuck_since_ts: datetime | None = None       # want-charge-but-not-delivering since
@@ -6713,6 +6716,7 @@ class BatteryArbitrageCoordinator(DataUpdateCoordinator):
             state = await backend.read_state()
         except Exception as err:  # noqa: BLE001
             _LOGGER.warning("FoxESS Modbus charger unreachable: %s", err)
+            self._ev_modbus_energy_last = None   # do not count across the gap
             self._ev_last_amps = 0
             self._ev_modbus_last_power_w = 0.0
             self._ev_last_reason = self._msg(
@@ -6722,6 +6726,9 @@ class BatteryArbitrageCoordinator(DataUpdateCoordinator):
             return {**self._ev_telemetry(0.0, 0, 0.0, self._ev_last_reason),
                     "ev_backend": "foxess_modbus", "ev_charger_online": False,
                     "charger_power_kw": 0.0}
+
+        self._accumulate_modbus_charger_energy(
+            float(state.get("power_kw") or 0.0), datetime.now(timezone.utc))
 
         ev_connected = state["connected"]
 
@@ -8220,6 +8227,30 @@ class BatteryArbitrageCoordinator(DataUpdateCoordinator):
         """Return the last N completed charger sessions, newest first."""
         log = self._stored.get("charger_session_log", [])
         return list(reversed(log[-n:]))
+
+    # Longest gap between two Modbus readings that is still counted.
+    _MODBUS_ENERGY_MAX_GAP_S = 120.0
+
+    def _accumulate_modbus_charger_energy(self, power_kw: float, now: datetime) -> None:
+        """v1.33.0 — the FoxESS Modbus charger has no energy register we read,
+        and the lifetime counter only grew from OCPP session totals, so it
+        stood still on the Modbus backend. Add the energy between two power
+        readings (their average × the time between them). A gap longer than
+        _MODBUS_ENERGY_MAX_GAP_S (lost connection, restart) is not counted.
+        The power register has 0.1 kW steps, so the total is approximate.
+        """
+        power_kw = max(0.0, power_kw)
+        last, self._ev_modbus_energy_last = self._ev_modbus_energy_last, (now, power_kw)
+        if last is None:
+            return
+        elapsed_s = (now - last[0]).total_seconds()
+        if elapsed_s <= 0 or elapsed_s > self._MODBUS_ENERGY_MAX_GAP_S:
+            return
+        kwh = (last[1] + power_kw) / 2.0 * elapsed_s / 3600.0
+        if kwh <= 0:
+            return
+        self._stored["charger_lifetime_energy_kwh"] = round(
+            float(self._stored.get("charger_lifetime_energy_kwh", 0.0)) + kwh, 4)
 
     def get_charger_lifetime_energy_kwh(self) -> float:
         """Total kWh delivered by the charger over its lifetime (under our watch)."""

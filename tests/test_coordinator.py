@@ -1732,3 +1732,46 @@ class TestEvGridCost:
         assert c.get_ev_grid_cost_summary()["ev_grid_cost_today"] == 0.0
         c._accumulate_ev_grid_cost(6.0, 7.0, 1.5, self.H)
         assert len(c._stored["ev_grid_cost_log"]) == 2
+
+
+class TestModbusChargerEnergy:
+    """v1.33.0 — lifetime energy from Modbus power readings."""
+
+    T0 = datetime(2026, 12, 6, 10, 0, tzinfo=timezone.utc)
+
+    def _coord(self, start_kwh=268.2):
+        c = object.__new__(BatteryArbitrageCoordinator)
+        c._stored = {"charger_lifetime_energy_kwh": start_kwh}
+        c._ev_modbus_energy_last = None
+        return c
+
+    def test_first_reading_only_sets_the_baseline(self):
+        c = self._coord()
+        c._accumulate_modbus_charger_energy(10.0, self.T0)
+        assert c.get_charger_lifetime_energy_kwh() == pytest.approx(268.2)
+
+    def test_one_hour_at_ten_kw_adds_ten_kwh(self):
+        c = self._coord()
+        for i in range(361):                      # every 10 s for an hour
+            c._accumulate_modbus_charger_energy(10.0, self.T0 + timedelta(seconds=10 * i))
+        assert c.get_charger_lifetime_energy_kwh() == pytest.approx(278.2, abs=0.01)
+
+    def test_average_of_two_readings(self):
+        c = self._coord(0.0)
+        c._accumulate_modbus_charger_energy(0.0, self.T0)
+        c._accumulate_modbus_charger_energy(7.2, self.T0 + timedelta(seconds=60))
+        assert c.get_charger_lifetime_energy_kwh() == pytest.approx(3.6 / 60, abs=1e-4)
+
+    def test_a_long_gap_is_not_counted(self):
+        c = self._coord(0.0)
+        c._accumulate_modbus_charger_energy(10.0, self.T0)
+        c._accumulate_modbus_charger_energy(10.0, self.T0 + timedelta(minutes=10))
+        assert c.get_charger_lifetime_energy_kwh() == 0.0
+        c._accumulate_modbus_charger_energy(10.0, self.T0 + timedelta(minutes=10, seconds=36))
+        assert c.get_charger_lifetime_energy_kwh() == pytest.approx(0.1, abs=1e-4)
+
+    def test_no_car_adds_nothing(self):
+        c = self._coord()
+        for i in range(10):
+            c._accumulate_modbus_charger_energy(0.0, self.T0 + timedelta(seconds=10 * i))
+        assert c.get_charger_lifetime_energy_kwh() == pytest.approx(268.2)
