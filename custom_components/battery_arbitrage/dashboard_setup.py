@@ -39,6 +39,9 @@ _LOGGER = logging.getLogger(__name__)
 DASHBOARD_URL_PATH = "solar-ai"
 DASHBOARD_TITLE = "Solar AI"
 DASHBOARD_ICON = "mdi:solar-power"
+# v1.33.0 — address an older Solar AI dashboard may still be at (the author's
+# deploy script used it); moved to DASHBOARD_URL_PATH once, at start-up.
+LEGACY_DASHBOARD_URL_PATH = "battery-arbitrage"
 _DASHBOARDS_DIR = Path(__file__).parent / "dashboards"
 
 _MISSING_CARDS_ISSUE = "missing_dashboard_cards"
@@ -420,6 +423,101 @@ async def async_create_dashboard(
     except Exception:  # noqa: BLE001 — must never break config-entry setup
         _LOGGER.exception("Auto-create of the Solar AI dashboard failed")
         return None
+
+
+def _uses_solar_ai_cards(config: Any) -> bool:
+    return isinstance(config, dict) and "custom:solar-ai-" in json.dumps(config)
+
+
+def _relink_legacy(config: Any) -> Any:
+    """Point a legacy dashboard's own navigation targets at the new address."""
+    return _apply_substitutions(
+        config, {f"/{LEGACY_DASHBOARD_URL_PATH}/": f"/{DASHBOARD_URL_PATH}/"})
+
+
+async def async_migrate_legacy_dashboard(hass: HomeAssistant) -> bool:
+    """v1.33.0 — move a Solar AI dashboard at /battery-arbitrage to /solar-ai.
+
+    Runs once (the caller keeps a flag). Only a storage dashboard at the
+    legacy address that uses Solar AI cards is touched. When /solar-ai does
+    not exist yet, the legacy dashboard's own contents are copied there with
+    its navigation targets pointed at /solar-ai, so edits the user made are
+    kept. The legacy dashboard is then hidden from the sidebar, not deleted,
+    and a notification says it can be deleted. Returns True when there was
+    nothing to do or the move succeeded, False to try again next start.
+    """
+    try:
+        from homeassistant.components.lovelace import MODE_STORAGE, _register_panel
+        from homeassistant.components.lovelace.dashboard import (
+            DashboardsCollection,
+            LovelaceStorage,
+        )
+
+        data = hass.data.get("lovelace")
+        dashboards_map = getattr(data, "dashboards", None)
+        if dashboards_map is None:
+            return False
+        legacy_store = dashboards_map.get(LEGACY_DASHBOARD_URL_PATH)
+        if legacy_store is None:
+            return True
+        legacy_config = await legacy_store.async_load(False)
+        if not _uses_solar_ai_cards(legacy_config):
+            return True   # someone else's dashboard at that address
+
+        collection = DashboardsCollection(hass)
+        await collection.async_load()
+        items = {it["url_path"]: it for it in collection.async_items()}
+
+        if DASHBOARD_URL_PATH not in dashboards_map:
+            item = items.get(DASHBOARD_URL_PATH) or await collection.async_create_item({
+                "url_path": DASHBOARD_URL_PATH,
+                "title": DASHBOARD_TITLE,
+                "icon": DASHBOARD_ICON,
+                "show_in_sidebar": True,
+                "require_admin": False,
+            })
+            store = LovelaceStorage(hass, item)
+            dashboards_map[DASHBOARD_URL_PATH] = store
+            await store.async_save(_relink_legacy(legacy_config))
+            try:
+                _register_panel(hass, DASHBOARD_URL_PATH, MODE_STORAGE, item, False)
+            except Exception:  # noqa: BLE001
+                _LOGGER.debug("Live panel registration failed for /%s", DASHBOARD_URL_PATH,
+                              exc_info=True)
+            _LOGGER.info("Solar AI dashboard moved from /%s to /%s",
+                         LEGACY_DASHBOARD_URL_PATH, DASHBOARD_URL_PATH)
+
+        legacy_item = items.get(LEGACY_DASHBOARD_URL_PATH)
+        if legacy_item is not None and legacy_item.get("show_in_sidebar", True):
+            legacy_item = await collection.async_update_item(
+                legacy_item["id"], {"show_in_sidebar": False})
+            try:
+                _register_panel(hass, LEGACY_DASHBOARD_URL_PATH, MODE_STORAGE, legacy_item, True)
+            except Exception:  # noqa: BLE001
+                _LOGGER.debug("Could not update the sidebar entry for /%s",
+                              LEGACY_DASHBOARD_URL_PATH, exc_info=True)
+
+        try:
+            from homeassistant.components.persistent_notification import (
+                async_create as _pn_create,
+            )
+            _pn_create(
+                hass,
+                f"The Solar AI dashboard is now at **/{DASHBOARD_URL_PATH}** and is the "
+                "**Solar AI** entry in the sidebar.\n\n"
+                f"The old dashboard at /{LEGACY_DASHBOARD_URL_PATH} is hidden from the "
+                "sidebar but not deleted. Delete it in **Settings → Dashboards** when you "
+                "no longer need it. Restart Home Assistant once to finish the move.",
+                title="Solar AI dashboard moved",
+                notification_id="solar_ai_dashboard_moved",
+            )
+        except Exception:  # noqa: BLE001
+            _LOGGER.debug("Could not raise the dashboard-moved notification", exc_info=True)
+        return True
+    except Exception:  # noqa: BLE001 — must never break config-entry setup
+        _LOGGER.warning("Could not move the Solar AI dashboard from /%s",
+                        LEGACY_DASHBOARD_URL_PATH, exc_info=True)
+        return False
 
 
 def _registered_resource_urls(hass: HomeAssistant) -> list[str] | None:

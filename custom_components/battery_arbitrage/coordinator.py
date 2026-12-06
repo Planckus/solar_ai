@@ -363,6 +363,10 @@ class BatteryArbitrageCoordinator(DataUpdateCoordinator):
         self._prev_soc: float | None = None  # Previous tick SoC for capacity learning
         # Split-poll cache: tariff data refreshed hourly, live state refreshed every tick
         self._cached_solar_rates: dict[str, Any] = {}
+        # v1.33.0 — True once the solar forecast has been fetched since start.
+        # A forecast restored from storage is used for planning, but the fetch
+        # keeps retrying every few minutes until a fresh one arrives.
+        self._solar_fetched_since_start: bool = False
         self._cached_grid_rates: dict[str, Any] = {}
         self._last_tariff_refresh: datetime | None = None
         # DSO tariff schedule: 24-entry list (index = local hour), refreshed daily
@@ -1196,6 +1200,7 @@ class BatteryArbitrageCoordinator(DataUpdateCoordinator):
         # Restore enabled state — default OFF so user must consciously turn on
         self._enabled = self._stored.get("enabled", False)
         self._restore_short_term_solar(datetime.now(timezone.utc))
+        self._restore_solar_forecast(datetime.now(timezone.utc))
         # v0.49.1 — restore the last good feed-in tariff so the export price is
         # correct immediately after a restart, instead of sitting at 0 until the
         # next successful daily tariff fetch.
@@ -1342,14 +1347,23 @@ class BatteryArbitrageCoordinator(DataUpdateCoordinator):
                 if solar_data and solar_data.get("rates"):
                     self._cached_solar_rates = solar_data
                     self._solar_p10_w_by_start = solar_data.get("p10", {}) or {}
+                    self._solar_fetched_since_start = True
+                    # v1.33.0 — kept with the stored data so the first plans
+                    # after a restart have a forecast while the solar source
+                    # is still loading (saved on the next learning tick).
+                    self._stored["solar_rates_cache"] = solar_data
+                    self._stored["solar_rates_cache_iso"] = now.isoformat()
                 elif solar_data is not None:
                     _LOGGER.warning("Solar forecast returned no rates — keeping cached data")
                     # A source is configured but returned nothing usable — only a
-                    # problem while we have nothing cached yet (cold start).
-                    solar_ok = bool(self._cached_solar_rates.get("rates"))
+                    # problem while we have nothing cached yet (cold start), or
+                    # only a forecast restored from storage (v1.33.0): retry soon.
+                    solar_ok = (bool(self._cached_solar_rates.get("rates"))
+                                and self._solar_fetched_since_start)
             except Exception as solar_err:
                 _LOGGER.warning("Solar forecast fetch failed (%s) — using cached/empty data", solar_err)
-                solar_ok = bool(self._cached_solar_rates.get("rates"))
+                solar_ok = (bool(self._cached_solar_rates.get("rates"))
+                            and self._solar_fetched_since_start)
 
             fresh_prices = False
             if self._setting(CONF_BUY_PRICE_MODE, DEFAULT_BUY_PRICE_MODE) == BUY_PRICE_MODE_PSTRYK:
@@ -5560,6 +5574,34 @@ class BatteryArbitrageCoordinator(DataUpdateCoordinator):
         if slot_forecast_w is not None and slot_forecast_w >= 0:
             self._st_solar_forecast_sum_w += float(slot_forecast_w)
             self._st_solar_forecast_count += 1
+
+    # A stored solar forecast older than this is not restored at start-up.
+    _SOLAR_CACHE_MAX_AGE_H = 12.0
+
+    def _restore_solar_forecast(self, now: datetime) -> None:
+        """v1.33.0 — restore the last solar forecast after a restart.
+
+        At start-up the solar source (Solcast, Forecast.Solar) may not have
+        loaded yet, and the forecast was not kept, so the first plans saw no
+        sun at all and could plan grid buys until the 5-minute retry got a
+        forecast. A forecast fetched less than _SOLAR_CACHE_MAX_AGE_H ago is
+        restored; past slots drop out by themselves.
+        """
+        data = self._stored.get("solar_rates_cache")
+        iso = self._stored.get("solar_rates_cache_iso")
+        if not isinstance(data, dict) or not data.get("rates") or not iso:
+            return
+        try:
+            fetched = datetime.fromisoformat(iso)
+        except (TypeError, ValueError):
+            return
+        if fetched.tzinfo is None:
+            fetched = fetched.replace(tzinfo=timezone.utc)
+        age_h = (now - fetched).total_seconds() / 3600.0
+        if age_h < 0 or age_h > self._SOLAR_CACHE_MAX_AGE_H:
+            return
+        self._cached_solar_rates = data
+        self._solar_p10_w_by_start = data.get("p10", {}) or {}
 
     def _restore_short_term_solar(self, now: datetime) -> None:
         """v1.33.0 — restore the short-term solar correction after a restart.

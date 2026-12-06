@@ -1817,3 +1817,36 @@ class TestShortTermSolarRestore:
         c = self._coord([{"slot_end": "nonsense", "ratio": 2.0}, {"ratio": 1.5}, self._r(15, 1.1)])
         c._restore_short_term_solar(self.NOW)
         assert c._st_solar_factor == pytest.approx(1.1)
+
+
+class TestSolarForecastRestore:
+    """v1.33.0 — the last solar forecast is restored after a restart."""
+
+    NOW = datetime(2026, 12, 6, 10, 3, tzinfo=timezone.utc)
+    DATA = {"rates": [{"start": "2026-12-06T10:00:00+00:00", "value": 2500.0}],
+            "p10": {"2026-12-06T10:00:00+00:00": 1800.0}}
+
+    def _coord(self, data, iso):
+        c = object.__new__(BatteryArbitrageCoordinator)
+        c._stored = {"solar_rates_cache": data, "solar_rates_cache_iso": iso}
+        c._cached_solar_rates = {}
+        c._solar_p10_w_by_start = {}
+        return c
+
+    def test_recent_forecast_is_restored(self):
+        c = self._coord(self.DATA, (self.NOW - timedelta(minutes=20)).isoformat())
+        c._restore_solar_forecast(self.NOW)
+        assert c._cached_solar_rates == self.DATA
+        assert c._solar_p10_w_by_start == self.DATA["p10"]
+
+    def test_old_forecast_is_not_restored(self):
+        c = self._coord(self.DATA, (self.NOW - timedelta(hours=13)).isoformat())
+        c._restore_solar_forecast(self.NOW)
+        assert c._cached_solar_rates == {}
+
+    def test_missing_or_bad_data_is_ignored(self):
+        for data, iso in ((None, self.NOW.isoformat()), ({"rates": []}, self.NOW.isoformat()),
+                          (self.DATA, "nonsense"), (self.DATA, None)):
+            c = self._coord(data, iso)
+            c._restore_solar_forecast(self.NOW)
+            assert c._cached_solar_rates == {}

@@ -404,8 +404,8 @@ For installs on a Raspberry Pi / SD card, also enable the [disk-space alarm](#di
 Per-version detail is in the [CHANGELOG](CHANGELOG.md).
 
 - **New sensor *EV grid cost today*:** what the car's charging from the grid cost today, with the kWh as an attribute. Charging from the battery or the sun is not counted.
-- **Restart:** the short-term solar correction is kept across a restart, so the first plan after it no longer sees too little sun and buys at midday.
-- **Dashboard address:** the bundled dashboard's navigation targets use `/solar-ai/`, the address the integration creates it at. A dashboard at `/battery-arbitrage` moves to `/solar-ai` by running `battery_arbitrage.create_dashboard` with `force: true` and then deleting the old dashboard.
+- **Restart:** the solar forecast and the short-term solar correction are kept across a restart, so the first plans after it no longer see too little sun, or none, and buy at midday.
+- **Dashboard address:** the dashboard lives at `/solar-ai`. A Solar AI dashboard still at `/battery-arbitrage` is moved there once at start-up, with your edits kept; the old one is hidden from the sidebar and can then be deleted.
 - **Charger lifetime energy on the FoxESS Modbus backend:** it stood still, because it only counted OCPP sessions. It now adds up the charger's power readings.
 - **Colour themes:** the *Card style* select adds five built-in themes with their own colours and shape (*Control room*, *Daylight*, *Nordic*, *High contrast*, *Glass*) next to *Native* and *Rounded*, and it is now on the dashboard's settings page under *Appearance*. Existing dashboards get the new card by running `battery_arbitrage.create_dashboard` with `force: true`.
 

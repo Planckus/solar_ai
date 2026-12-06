@@ -21,13 +21,18 @@ A new sensor, *EV grid cost today* (*Elbil netomkostning i dag*), shows what the
 
 Every 15 minutes Solar AI compares actual solar production with the forecast and corrects the next two hours by the ratio over the last hour. The samples were kept in memory only, so a restart reset the correction to neutral. When the sun was producing more than forecast, the first plan after a restart therefore saw too little sun and could plan a grid buy at midday; the next plan, once a new 15-minute slot had closed, dropped it again. The samples are now kept with the stored data, and samples younger than two hours are restored at start-up.
 
+### Fixed — the solar forecast is kept across a restart
+
+At start-up Solar AI can ask for the solar forecast before the solar source (Solcast, Forecast.Solar) has finished loading. The forecast was not kept, so until the retry five minutes later the plan saw no sun at all and could plan grid buys in the middle of a sunny day. The last forecast is now kept with the stored data and restored at start-up when it is less than 12 hours old; the fetch keeps retrying every five minutes until a fresh forecast arrives.
+
 ### Fixed — charger lifetime energy on the FoxESS Modbus backend
 
 *Charger lifetime energy* (*Lader livstidsenergi*) only grew from the totals of completed OCPP sessions, so on the FoxESS Modbus backend it never changed. It now adds the energy between two power readings from the charger (their average × the time between them) on every EV control tick. The power register has 0.1 kW steps, so the total is accurate to a few percent. A gap over 2 minutes between readings, after a lost connection or a restart, is not counted. Energy delivered before this release is not added afterwards. The OCPP backend is unchanged.
 
-### Changed — dashboard links use `/solar-ai`
+### Changed — the dashboard lives at `/solar-ai`
 
-The bundled dashboard's navigation targets were written as `/battery-arbitrage/…` and rewritten to the dashboard's address when the integration built it. They now use `/solar-ai/…`, the address the integration creates the dashboard at, so a hand-imported copy at `/solar-ai` works without changes. A dashboard still at `/battery-arbitrage` moves by running `battery_arbitrage.create_dashboard` with `force: true`, which builds it at `/solar-ai`, and then deleting the old dashboard. `create_dashboard` with `url_path` still writes into any existing dashboard and points its links there.
+- The bundled dashboard's navigation targets use `/solar-ai/…`, the address the integration creates the dashboard at, instead of `/battery-arbitrage/…`. A hand-imported copy at `/solar-ai` works without changes, and `create_dashboard` with `url_path` still points the links at any other dashboard it writes to.
+- A Solar AI dashboard still at `/battery-arbitrage` is moved once, at start-up. When there is no dashboard at `/solar-ai` yet, its contents are copied there with the links pointed at `/solar-ai`, so your own edits are kept. The old dashboard is hidden from the sidebar, not deleted, and a notification says it can be deleted in *Settings → Dashboards*. Restart Home Assistant once afterwards so *Settings → Dashboards* shows the change. A dashboard at `/battery-arbitrage` that does not use Solar AI cards is left alone.
 
 ### Added — colour themes for the dashboard cards
 
