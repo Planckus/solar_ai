@@ -77,6 +77,7 @@
  "sensor.solar_ai_24h_priskort": "price_chart",
  "sensor.solar_ai_auto_detekteret_effektivitet": "auto_efficiency",
  "sensor.solar_ai_dagens_plan": "todays_plan",
+  "sensor.solar_ai_periodeoversigt": "period_summary",
  "sensor.solar_ai_effektivt_afladningsgulv": "effective_floor",
  "sensor.solar_ai_eksport_indtaegt": "export_income",
  "sensor.solar_ai_ev_status": "ev_status",

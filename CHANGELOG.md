@@ -9,6 +9,41 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [1.35.0] — 2026-12-06
+
+### Added — bought and sold per period
+
+The Logs page starts with a period report, `solar-ai-period-card`, backed by a new sensor, *Period summary* (*Periodeoversigt*). For the chosen period it shows:
+
+- **Grid:** what was bought (import cost, kWh, average price) and sold (export income, kWh, average price), and the net total, sold minus bought.
+- **Solar:** the solar production in kWh, from the inverter's lifetime solar counter, and what solar and battery together saved: what the house would have cost bought from the grid, minus what was bought, plus what was sold. This is the figure *Total savings in range* shows for the same dates.
+- **Battery trades:** the grid charges and battery sales Solar AI made, with count, kWh and amount for each, and their net.
+- **Trades:** each grid charge and battery sale with date, time, kWh, price and amount, newest first. The 15 newest are shown; *Show all* lists up to 100.
+
+Buttons set the period to today, this week, this month, last month or this year, through a new service, `battery_arbitrage.set_report_period`. The from/to dates set any other period. They are the dates that already bounded *Total savings in range*, renamed *Period from* and *Period to*. The report replaces the session log table on the Logs page, which showed the 20 newest trades with times but no dates.
+
+### Changed — the Logs page tables
+
+*Charger session history* and *Price-floor blocks* use a new table card, `solar-ai-log-card`, in the style of the period report, instead of markdown tables. Each row shows the date as well as the time; the 10 newest rows show first, with *Show all* for the rest. The price-floor table showed its rows as plain text, because of a blank line in the template; that is gone with it. The *Logs* text section is removed.
+
+### Fixed — a changed card bundle is loaded without a version change
+
+Browsers keep the card bundle for 31 days, and its address changed only with the version. A bundle changed without a version change, such as during testing before a release, kept loading the old file, and new cards showed as configuration errors. The address now also carries a hash of the file's content.
+
+### Changed — grid energy from the meter counters
+
+Import cost and export income came from adding up the grid power readings every 5 minutes, which overstated the energy. They now come from the kWh the inverter's lifetime grid import and export counters moved since the last tick, priced at that tick's buy or export price. The daily logs keep the kWh next to the amount. Without the counters the power readings are used as before.
+
+- Past days get their kWh at start-up from Home Assistant's long-term statistics of the two counters, and their solar production from the statistics of the solar counter. Their amounts are not recalculated. A day without statistics counts towards the amounts but not the kWh, and the report says how many such days the period has.
+- The day of the upgrade has kWh only from the upgrade on; the next start-up after that day replaces them from the statistics.
+- *Import cost*, *Net grid balance*, *Export income* and the savings figures that use them follow the counters from this release on.
+
+### Changed — battery trades from the battery counters
+
+A grid charge or battery sale recorded its kWh as the change in state of charge times the capacity, priced at the price when it started. New trades add the kWh the battery's charge counter (grid charge) or discharge counter (sale) moved, priced every 5 minutes, and record the average price. Trades recorded before this release are unchanged.
+
+---
+
 ## [1.34.0] — 2026-12-06
 
 ### Changed — a price card replaces the price matrices

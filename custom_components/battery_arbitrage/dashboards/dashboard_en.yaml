@@ -886,84 +886,65 @@ views:
   cards:
   - type: custom:solar-ai-view-card
     cards:
-    - type: vertical-stack
-      cards:
-      - type: markdown
-        content: '<!-- 🚗 Charger session history -->
-
-          ## 🚗 Charger session history
-
-
-          {% set sessions = state_attr(''sensor.solar_ai_lader_sessions_log'', ''sessions'') or [] %}{% if sessions | length == 0 %}_No completed sessions yet. When a car is plugged in and charging,
-
-          start/end times and the energy-source split are shown here._
-
-          {% else %}| Start | Duration | Total | ☀️ Solar | ⚡ Net |
-
-          |---|---:|---:|---:|---:|
-
-          {% for s in sessions %}| {{ as_datetime(s.start_ts).astimezone() | as_timestamp | timestamp_custom(''%a %d/%m %H:%M'', true) }} | {{ ''%.0f'' | format(s.duration_min) }} min | **{{ ''%.2f'' | format(s.energy_kwh) }} kWh** | {{ ''%.2f'' | format(s.energy_kwh_solar | default(0)) }} | {{ ''%.2f'' | format(s.energy_kwh_grid | default(0)) }} |
-
-          {% endfor %}
-
-          _Times are local. The solar/grid split is integrated per tick from live PV surplus and can differ a few percent from the charger total meter value._{% endif %}'
-      - type: markdown
-        content: '## 📋 Logs
-
-
-          Complete history of everything Solar AI has recorded. Each log keeps up to 500 entries; the latest 50 are shown here.
-
-          '
-    - type: markdown
-      title: 🔋 Session log (export + grid charging)
-      content: '{% set sessions = state_attr(''sensor.solar_ai_sessionslog'', ''sessions'') | default([]) %}
-
-        {% if sessions %}
-
-        **{{ sessions | length }} af {{ states(''sensor.solar_ai_sessionslog'') }} sessions** (newest first)
-
-
-        | Start | End | Type | SoC | Duration | kWh | DKK |
-
-        |:------|:-----|:-----|:----|:---------|:----|:----|
-
-        {% for s in sessions[:50] %}{% set icon = ''💰'' if s.type == ''export'' else ''⚡'' %}{% set label = ''Export'' if s.type == ''export'' else ''Charge'' %}
-
-        | {{ s.start_ts[11:16] }} | {{ s.end_ts[11:16] }} | {{ icon }} {{ label }} | {{ s.soc_start | round(0) | int }}→{{ s.soc_end | round(0) | int }}% | {{ s.duration_min }} min | {{ s.kwh }} | {{ s.dkk }} |{% endfor %}
-
-        {% else %}
-
-        *No sessions recorded yet.*
-
-
-        Sessions are recorded when Solar AI actively switches the inverter to **Feed-in First** (export) or **Force Charge** (grid charging). With the main switch off, no sessions are recorded.
-
-        {% endif %}'
-    - type: markdown
-      title: ☀️ Price-floor blocks (low prices)
-      content: '{% set events = state_attr(''sensor.solar_ai_solgulv_log_blokering'', ''events'') | default([]) %}
-
-        {% if events %}
-
-        **{{ events | length }} af {{ states(''sensor.solar_ai_solgulv_log_blokering'') }} blocks** (newest first)
-
-
-        | Start | End | Duration | Price start | Price end | Floor |
-
-        |:------|:-----|:---------|:-----------|:----------|:-----|
-
-        {% for e in events[:50] %}
-
-        | {{ e.start_ts[11:16] }} | {{ e.end_ts[11:16] }} | {{ e.duration_min }} min | {{ ''%.3f'' | format(e.price_at_start) }} | {{ ''%.3f'' | format(e.price_at_end) }} | {{ ''%.2f'' | format(e.floor) }} |{% endfor %}
-
-        {% else %}
-
-        *No price-floor blocks recorded yet.*
-
-
-        A block is recorded when the sell price falls below the configured minimum (`Minimum export price` in Settings), and ends when the price rises again.
-
-        {% endif %}'
+    - type: custom:solar-ai-period-card
+      title: Bought and sold in the period
+      icon: mdi:calendar-range
+      icon_color: blue
+      entity: sensor.solar_ai_periodeoversigt
+      start_entity: date.solar_ai_besparelsesperiode_fra
+      end_entity: date.solar_ai_besparelsesperiode_til
+    - type: custom:solar-ai-log-card
+      title: Charger session history
+      icon: mdi:ev-station
+      icon_color: green
+      entity: sensor.solar_ai_lader_sessions_log
+      attribute: sessions
+      empty: No completed sessions yet. When a car charges, the start, duration and the split between solar and grid are shown here.
+      note: Times are local. The solar/grid split is calculated per tick from live PV surplus and can differ a few percent from the charger's own meter.
+      columns:
+      - field: start_ts
+        label: Start
+        format: datetime
+      - field: duration_min
+        label: Duration
+        format: minutes
+      - field: energy_kwh
+        label: Total kWh
+        format: number
+      - field: energy_kwh_solar
+        label: Solar kWh
+        format: number
+      - field: energy_kwh_grid
+        label: Grid kWh
+        format: number
+    - type: custom:solar-ai-log-card
+      title: Price-floor blocks (low prices)
+      icon: mdi:weather-sunny-alert
+      icon_color: amber
+      entity: sensor.solar_ai_solgulv_log_blokering
+      attribute: events
+      empty: No price-floor blocks yet. A block is recorded when the sell price falls below Minimum export price, and ends when the price rises again.
+      columns:
+      - field: start_ts
+        label: Start
+        format: datetime
+      - field: end_ts
+        label: End
+        format: time
+      - field: duration_min
+        label: Duration
+        format: minutes
+      - field: price_at_start
+        label: Price start
+        format: number
+        decimals: 3
+      - field: price_at_end
+        label: Price end
+        format: number
+        decimals: 3
+      - field: floor
+        label: Floor
+        format: number
     - type: custom:solar-ai-entities-card
       title: Trading gain
       icon_color: green

@@ -1010,6 +1010,7 @@ async def async_setup_entry(
     entities: list[SensorEntity] = [
         BatteryArbitrageSensor(coordinator, entry, desc) for desc in sensor_descs
     ]
+    entities.append(BatteryArbitragePeriodSensor(coordinator, entry, PERIOD_SUMMARY_SENSOR))
 
     # One sensor per temperature bucket for the learned charge rates
     for bucket_key, _, _, _ in TEMP_BUCKETS:
@@ -1076,6 +1077,29 @@ class BatteryArbitrageSensor(CoordinatorEntity[BatteryArbitrageCoordinator], Sen
         if fn is None or self.coordinator.data is None:
             return None
         return fn(self.coordinator.data)
+
+
+# v1.35.0 — period report for the Logs page. State = net grid balance for the
+# chosen period (export income − import cost).
+PERIOD_SUMMARY_SENSOR = BatteryArbitrageSensorDescription(
+    key="period_summary",
+    translation_key="period_summary",
+    icon="mdi:calendar-range",
+    device_class=SensorDeviceClass.MONETARY,
+    currency_unit_template="{}",
+    value_fn=lambda d: (d.get("period_summary") or {}).get("period_net"),
+    attrs_fn=lambda d: {
+        k.removeprefix("period_"): v for k, v in (d.get("period_summary") or {}).items()
+        if k != "period_net"
+    },
+)
+
+
+class BatteryArbitragePeriodSensor(BatteryArbitrageSensor):
+    """The period report. Its trade list changes with the chosen period and
+    is not written to the recorder database."""
+
+    _unrecorded_attributes = frozenset({"trades"})
 
 
 class BatteryArbitrageVersionSensor(

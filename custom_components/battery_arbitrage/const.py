@@ -1111,6 +1111,21 @@ DEFAULT_TARIFF_FETCH_ENABLED = True   # Auto-disable when country != denmark
 
 # FoxESS lifetime energy totals (for auto-detecting round-trip efficiency)
 FOXESS_BATTERY_CHARGE_TOTAL = "sensor.foxessmodbus_battery_charge_total"
+
+# v1.35.0 — lifetime grid counters (kWh). Found by unique-id suffix; the entity
+# ids are the fallback for the default FoxESS Modbus naming.
+GRID_IMPORT_TOTAL_SUFFIX = "_grid_consumption_energy_total"
+GRID_EXPORT_TOTAL_SUFFIX = "_feed_in_energy_total"
+SOLAR_TOTAL_SUFFIX = "_solar_energy_total"
+FOXESS_GRID_IMPORT_TOTAL = "sensor.foxessmodbus_grid_consumption_energy_total"
+FOXESS_GRID_EXPORT_TOTAL = "sensor.foxessmodbus_feed_in_energy_total"
+FOXESS_SOLAR_TOTAL = "sensor.foxessmodbus_solar_energy_total"
+COUNTER_MAX_STEP_KWH = 50.0   # a larger step between two ticks is not trusted
+COUNTER_MAX_GAP_S = 3600      # nor a step across a gap longer than this
+
+# v1.35.0 — period report (Logs page).
+PERIOD_TRADES_MAX = 100       # trades listed for the period, newest first
+REPORT_PERIOD_PRESETS = ["today", "this_week", "this_month", "last_month", "this_year"]
 FOXESS_BATTERY_DISCHARGE_TOTAL = "sensor.foxessmodbus_battery_discharge_total"
 
 # Battery capacity learning, from Force Charge cycles (energy-in vs ΔSoC). A
