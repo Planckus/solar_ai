@@ -429,6 +429,42 @@ def _uses_solar_ai_cards(config: Any) -> bool:
     return isinstance(config, dict) and "custom:solar-ai-" in json.dumps(config)
 
 
+def _sidebar_order_moved(sidebar: Any) -> Any | None:
+    """Return the sidebar setting with the legacy dashboard's place given to
+    the new address, or None when there is nothing to change."""
+    if not isinstance(sidebar, dict):
+        return None
+    order = sidebar.get("panelOrder")
+    if not isinstance(order, list) or LEGACY_DASHBOARD_URL_PATH not in order:
+        return None
+    if DASHBOARD_URL_PATH in order:
+        new_order = [p for p in order if p != LEGACY_DASHBOARD_URL_PATH]
+    else:
+        new_order = [DASHBOARD_URL_PATH if p == LEGACY_DASHBOARD_URL_PATH else p for p in order]
+    return {**sidebar, "panelOrder": new_order}
+
+
+async def _async_move_sidebar_order(hass: HomeAssistant) -> None:
+    """Give /solar-ai the legacy dashboard's place in each user's saved
+    sidebar order; without it the new entry lands at the bottom. Uses the
+    frontend's user-data store, so the change shows on the next page load."""
+    try:
+        from homeassistant.components.frontend.storage import async_user_store
+    except ImportError:
+        return
+    for user in await hass.auth.async_get_users():
+        if user.system_generated:
+            continue
+        try:
+            store = await async_user_store(hass, user.id)
+            moved = _sidebar_order_moved(store.data.get("sidebar"))
+            if moved is not None:
+                await store.async_set_item("sidebar", moved)
+        except Exception:  # noqa: BLE001
+            _LOGGER.debug("Could not update the sidebar order for user %s", user.id,
+                          exc_info=True)
+
+
 def _relink_legacy(config: Any) -> Any:
     """Point a legacy dashboard's own navigation targets at the new address."""
     return _apply_substitutions(
@@ -486,6 +522,8 @@ async def async_migrate_legacy_dashboard(hass: HomeAssistant) -> bool:
                               exc_info=True)
             _LOGGER.info("Solar AI dashboard moved from /%s to /%s",
                          LEGACY_DASHBOARD_URL_PATH, DASHBOARD_URL_PATH)
+
+        await _async_move_sidebar_order(hass)
 
         legacy_item = items.get(LEGACY_DASHBOARD_URL_PATH)
         if legacy_item is not None and legacy_item.get("show_in_sidebar", True):

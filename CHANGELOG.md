@@ -32,7 +32,7 @@ At start-up Solar AI can ask for the solar forecast before the solar source (Sol
 ### Changed — the dashboard lives at `/solar-ai`
 
 - The bundled dashboard's navigation targets use `/solar-ai/…`, the address the integration creates the dashboard at, instead of `/battery-arbitrage/…`. A hand-imported copy at `/solar-ai` works without changes, and `create_dashboard` with `url_path` still points the links at any other dashboard it writes to.
-- A Solar AI dashboard still at `/battery-arbitrage` is moved once, at start-up. When there is no dashboard at `/solar-ai` yet, its contents are copied there with the links pointed at `/solar-ai`, so your own edits are kept. The old dashboard is hidden from the sidebar, not deleted, and a notification says it can be deleted in *Settings → Dashboards*. Restart Home Assistant once afterwards so *Settings → Dashboards* shows the change. A dashboard at `/battery-arbitrage` that does not use Solar AI cards is left alone.
+- A Solar AI dashboard still at `/battery-arbitrage` is moved once, at start-up. When there is no dashboard at `/solar-ai` yet, its contents are copied there with the links pointed at `/solar-ai`, so your own edits are kept. The new dashboard takes the old one's place in each user's saved sidebar order, instead of landing at the bottom. The old dashboard is hidden from the sidebar, not deleted, and a notification says it can be deleted in *Settings → Dashboards*. Restart Home Assistant once afterwards so *Settings → Dashboards* shows the change. A dashboard at `/battery-arbitrage` that does not use Solar AI cards is left alone.
 
 ### Added — colour themes for the dashboard cards
 
