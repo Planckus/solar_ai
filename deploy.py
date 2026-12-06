@@ -74,7 +74,7 @@ INSTALL_DEFAULTS = {
     "min_spread_arbitrage":       1.0,
     "min_solar_export_price":     0.50,
     "forecast_hours":             24,
-    "dashboard_url_path":         "battery-arbitrage",
+    "dashboard_url_path":         "solar-ai",
 }
 
 
@@ -98,7 +98,7 @@ DASHBOARD_YAML  = INTEGRATION_SRC / "dashboards" / "dashboard_da.yaml"
 # can be auto-created at setup. Previously they were at the repo-root dashboard/.
 
 DOMAIN              = "battery_arbitrage"
-DASHBOARD_URL_PATH  = "battery-arbitrage"
+DASHBOARD_URL_PATH  = "solar-ai"
 DASHBOARD_TITLE     = "Solar AI"
 DASHBOARD_ICON      = "mdi:solar-power"
 INTEGRATION_DIR     = "/homeassistant/custom_components/battery_arbitrage"

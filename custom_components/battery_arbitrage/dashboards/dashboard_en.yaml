@@ -28,7 +28,7 @@ views:
       savings_today_entity: sensor.solar_ai_samlet_besparelse_i_dag
       solar_forecast_entity: sensor.solar_ai_solcelleprognose_48t_graf
       solar_actual_today_entity: sensor.foxessmodbus_solar_energy_today
-      prices_navigate_path: /battery-arbitrage/priser
+      prices_navigate_path: /solar-ai/priser
     - type: custom:solar-ai-mode-picker-card
       title: Charge mode
       entity: select.solar_ai_ev_opladningstilstand
@@ -93,27 +93,27 @@ views:
       - icon: mdi:car-electric
         icon_color: blue
         label: EV
-        path: /battery-arbitrage/ev
+        path: /solar-ai/ev
       - icon: mdi:currency-eur
         icon_color: amber
         label: Prices
-        path: /battery-arbitrage/priser
+        path: /solar-ai/priser
       - icon: mdi:chart-timeline-variant
         icon_color: purple
         label: History
-        path: /battery-arbitrage/historik
+        path: /solar-ai/historik
       - icon: mdi:cog
         icon_color: cyan
         label: Settings
-        path: /battery-arbitrage/indstillinger
+        path: /solar-ai/indstillinger
       - icon: mdi:format-list-bulleted-square
         icon_color: green
         label: Logs
-        path: /battery-arbitrage/logs
+        path: /solar-ai/logs
       - icon: mdi:tune-variant
         icon_color: blue-grey
         label: Advanced
-        path: /battery-arbitrage/advanced
+        path: /solar-ai/advanced
 - title: EV
   path: ev
   icon: mdi:car-electric
@@ -159,7 +159,7 @@ views:
       savings_today_entity: sensor.solar_ai_samlet_besparelse_i_dag
       solar_forecast_entity: sensor.solar_ai_solcelleprognose_48t_graf
       solar_actual_today_entity: sensor.foxessmodbus_solar_energy_today
-      prices_navigate_path: /battery-arbitrage/priser
+      prices_navigate_path: /solar-ai/priser
     - type: markdown
       content: '### Settings'
     - type: custom:solar-ai-entities-card
@@ -878,6 +878,14 @@ views:
         name: Electricity product (provider)
       - entity: select.solar_ai_price_area
         name: Price area
+    - type: custom:solar-ai-entities-card
+      title: Appearance
+      icon_color: purple
+      icon: mdi:palette-swatch-outline
+      show_header_toggle: false
+      entities:
+      - entity: select.solar_ai_kortstil
+        name: Card style (theme)
     - type: custom:solar-ai-entities-card
       title: EV charger
       icon_color: blue

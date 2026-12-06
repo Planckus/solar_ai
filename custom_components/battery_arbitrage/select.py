@@ -48,6 +48,7 @@ from .const import (
     CONF_CARD_STYLE,
     DEFAULT_CARD_STYLE,
     CARD_STYLE_NATIVE,
+    CARD_STYLE_OPTIONS,
     CARD_STYLE_ROUNDED,
 )
 from .coordinator import BatteryArbitrageCoordinator
@@ -455,8 +456,9 @@ class BatteryArbitrageEvCurrentStepSelect(_ConfigSelectBase):
 
 
 class BatteryArbitrageCardStyleSelect(_ConfigSelectBase):
-    """Dashboard card style — "Native Solar AI" (today's look) vs "Rounded theme"
-    (the rounded control-room look) (v1.14.0).
+    """Dashboard card style (v1.14.0): "Native Solar AI", "Rounded theme" and,
+    since v1.33.0, built-in themes with their own colours (Control room,
+    Daylight, Nordic, High contrast).
 
     Per HA instance. The bundled Lovelace cards read this select's state and
     switch their surface treatment (radius/surfaces/accents); colours still come
@@ -466,7 +468,7 @@ class BatteryArbitrageCardStyleSelect(_ConfigSelectBase):
 
     _attr_translation_key = "card_style"
     _attr_icon = "mdi:palette-swatch-outline"
-    _attr_options = [CARD_STYLE_NATIVE, CARD_STYLE_ROUNDED]
+    _attr_options = CARD_STYLE_OPTIONS
     _key = CONF_CARD_STYLE
     _default = DEFAULT_CARD_STYLE
 

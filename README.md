@@ -111,6 +111,12 @@ Solar AI decides within limits you set. Each one is a number, switch or picker o
 | Schedules 1–4 | Weekday time windows, each with its own charge mode | off |
 | Minimum / maximum charge rate | Limits for the charge current | 6 A / 16 A, three-phase |
 
+**Dashboard**
+
+| Setting | What it decides | Default |
+|---|---|---|
+| Card style (theme) | The look of every Solar AI card: *Native* (your Home Assistant theme), *Rounded*, or a built-in theme with its own colours and shape: *Control room*, *Daylight*, *Nordic*, *High contrast* or *Glass* (translucent frosted cards). All cards switch at once. The page background between the cards follows the Home Assistant theme | Native |
+
 The [configuration reference](docs/CONFIGURATION.md) describes every setting in full.
 
 ---
@@ -353,7 +359,7 @@ To import it:
 
 The dashboard now renders — no HACS card installs needed, since every custom card it uses (`solar-ai-status-card`, `solar-ai-chart-card`, etc.) ships with the integration itself and registers automatically. If you see "Custom element doesn't exist" messages, restart Home Assistant once (this re-runs the card registration) and hard-refresh the browser.
 
-**A hand-imported copy is used exactly as written — two things in it are install-specific.** The YAML contains fixed entity ids, and fixed navigation targets (`/battery-arbitrage/…`) pointing at the dashboard's own url_path. Cards that stay empty are the first; nav buttons that land on the wrong dashboard are the second, and they will be wrong unless your dashboard happens to sit at that exact url_path. See [Dashboard entity ids](#dashboard-entity-ids) for why. The automatic path above rewrites them for you; a hand-pasted copy is used exactly as written. Either let the integration create the dashboard instead (`battery_arbitrage.create_dashboard` with `force: true`), or edit the affected cards to point at your own entities. A Repairs issue lists which ids did not match.
+**A hand-imported copy is used exactly as written — two things in it are install-specific.** The YAML contains fixed entity ids, and fixed navigation targets (`/solar-ai/…`, before v1.33.0 `/battery-arbitrage/…`) pointing at the dashboard's own url_path. Cards that stay empty are the first; nav buttons that land on the wrong dashboard are the second, and they will be wrong unless your dashboard happens to sit at that exact url_path. See [Dashboard entity ids](#dashboard-entity-ids) for why. The automatic path above rewrites them for you; a hand-pasted copy is used exactly as written. Either let the integration create the dashboard instead (`battery_arbitrage.create_dashboard` with `force: true`), or edit the affected cards to point at your own entities. A Repairs issue lists which ids did not match.
 
 ### 7. Set your retailer price components
 
@@ -392,6 +398,16 @@ For installs on a Raspberry Pi / SD card, also enable the [disk-space alarm](#di
 ---
 
 ## Recent releases
+
+### v1.33.0 — the car's grid cost today, colour themes, charger lifetime energy
+
+Per-version detail is in the [CHANGELOG](CHANGELOG.md).
+
+- **New sensor *EV grid cost today*:** what the car's charging from the grid cost today, with the kWh as an attribute. Charging from the battery or the sun is not counted.
+- **Restart:** the solar forecast and the short-term solar correction are kept across a restart, so the first plans after it no longer see too little sun, or none, and buy at midday.
+- **Dashboard address:** the dashboard lives at `/solar-ai`. A Solar AI dashboard still at `/battery-arbitrage` is moved there once at start-up, with your edits kept; the old one is hidden from the sidebar and can then be deleted.
+- **Charger lifetime energy on the FoxESS Modbus backend:** it stood still, because it only counted OCPP sessions. It now adds up the charger's power readings.
+- **Colour themes:** the *Card style* select adds five built-in themes with their own colours and shape (*Control room*, *Daylight*, *Nordic*, *High contrast*, *Glass*) next to *Native* and *Rounded*, and it is now on the dashboard's *Advanced setup* page, in the *Appearance* card. Existing dashboards get the new card by running `battery_arbitrage.create_dashboard` with `force: true`.
 
 ### v1.32.5 — Vores Elnet and Elnet Midt tariffs are loaded again
 
@@ -1564,6 +1580,7 @@ See the [configuration reference](docs/CONFIGURATION.md) for the full reference.
 | `sensor.*_lader_status` | OCPP status from the charger |
 | `sensor.*_lader_effekt` | Live charger power (kW) |
 | `sensor.*_lader_info` | Vendor / model / firmware / serial of the charger |
+| `sensor.*_lader_livstidsenergi` | Energy the charger has delivered while Solar AI watched it (kWh, total increasing). OCPP: the sum of completed sessions. FoxESS Modbus (v1.33.0 and later): added up from the charger's power readings, accurate to a few percent; gaps over 2 minutes are not counted. |
 | `sensor.*_lader_sessions_log` | Completed session list. `sessions` attribute = last 20 sessions newest-first with `energy_kwh`, `energy_kwh_solar`, `energy_kwh_grid`, `duration_min`, `start_ts`, `end_ts`. |
 | `binary_sensor.*_ev_tilsluttet` | EV plug-in state (connected / not). Works on both the OCPP and FoxESS-Modbus backends; shown on the front-page status card's EV tile. |
 
@@ -1573,6 +1590,7 @@ See the [configuration reference](docs/CONFIGURATION.md) for the full reference.
 |---|---|
 | `sensor.*_faktisk_besparelse_i_dag/7_dage/30_dage` | Actual savings earned (DKK) |
 | `sensor.*_forpasset_besparelse_i_dag/7_dage/30_dage` | Missed savings while disabled (DKK) |
+| `sensor.*_elbil_netomkostning_i_dag` | What the car's charging from the grid cost today: the car's power up to the grid import, × the buy price at the time. Power from the battery or the sun is not counted. Attribute `kwh_from_grid`. Grid charging does not lower *Total savings today*, because it costs exactly what buying from the grid would; this sensor shows that cost separately. |
 
 ---
 

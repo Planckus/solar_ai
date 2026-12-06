@@ -9,6 +9,49 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [1.33.0] — 2026-12-06
+
+### Added — the car's grid cost today
+
+A new sensor, *EV grid cost today* (*Elbil netomkostning i dag*), shows what the car's charging from the grid cost today. Every 5 minutes it adds the car's power, up to the grid import, times the buy price at that moment. Grid import is counted against the car first: the car is the large load, and when the battery runs the house, the grid is what feeds the car. Power the car gets from the battery or the sun is not counted. The kWh from the grid are in the `kwh_from_grid` attribute. The sensor resets at midnight.
+
+*Total savings today* is unchanged. Grid charging does not lower it, because it compares with buying everything from the grid, and the car's grid charging costs exactly that; the new sensor shows that cost on its own.
+
+### Fixed — a restart no longer resets the short-term solar correction
+
+Every 15 minutes Solar AI compares actual solar production with the forecast and corrects the next two hours by the ratio over the last hour. The samples were kept in memory only, so a restart reset the correction to neutral. When the sun was producing more than forecast, the first plan after a restart therefore saw too little sun and could plan a grid buy at midday; the next plan, once a new 15-minute slot had closed, dropped it again. The samples are now kept with the stored data, and samples younger than two hours are restored at start-up.
+
+### Fixed — the solar forecast is kept across a restart
+
+At start-up Solar AI can ask for the solar forecast before the solar source (Solcast, Forecast.Solar) has finished loading. The forecast was not kept, so until the retry five minutes later the plan saw no sun at all and could plan grid buys in the middle of a sunny day. The last forecast is now kept with the stored data and restored at start-up when it is less than 12 hours old; the fetch keeps retrying every five minutes until a fresh forecast arrives.
+
+### Fixed — charger lifetime energy on the FoxESS Modbus backend
+
+*Charger lifetime energy* (*Lader livstidsenergi*) only grew from the totals of completed OCPP sessions, so on the FoxESS Modbus backend it never changed. It now adds the energy between two power readings from the charger (their average × the time between them) on every EV control tick. The power register has 0.1 kW steps, so the total is accurate to a few percent. A gap over 2 minutes between readings, after a lost connection or a restart, is not counted. Energy delivered before this release is not added afterwards. The OCPP backend is unchanged.
+
+### Changed — the dashboard lives at `/solar-ai`
+
+- The bundled dashboard's navigation targets use `/solar-ai/…`, the address the integration creates the dashboard at, instead of `/battery-arbitrage/…`. A hand-imported copy at `/solar-ai` works without changes, and `create_dashboard` with `url_path` still points the links at any other dashboard it writes to.
+- A Solar AI dashboard still at `/battery-arbitrage` is moved once, at start-up. When there is no dashboard at `/solar-ai` yet, its contents are copied there with the links pointed at `/solar-ai`, so your own edits are kept. The new dashboard takes the old one's place in each user's saved sidebar order, instead of landing at the bottom. The old dashboard is hidden from the sidebar, not deleted, and a notification says it can be deleted in *Settings → Dashboards*. Restart Home Assistant once afterwards so *Settings → Dashboards* shows the change. A dashboard at `/battery-arbitrage` that does not use Solar AI cards is left alone.
+
+### Added — colour themes for the dashboard cards
+
+The *Card style* select (*Kortstil*) has five built-in themes next to *Native* and *Rounded*. Each sets its own colours and shape for every Solar AI card, independent of the Home Assistant theme:
+
+| Theme | Look |
+|---|---|
+| Control room (*Kontrolrum*) | Dark blue-grey cards, amber, blue and green accents, large corner radius |
+| Daylight (*Dagslys*) | White cards, dark text, blue, green and red accents |
+| Nordic (*Nordisk*) | Dark slate cards, frost-blue accents, muted green, yellow and red |
+| High contrast (*Høj kontrast*) | Black cards, white text, bright accents and strong borders |
+| Glass (*Glas*) | Translucent frosted cards with a soft blue and amber glow, a light top edge and soft shadows. Each card carries its own glow, so it reads as glass on a flat background; over a wallpaper the background blur shows through. On screens up to 600 px wide the corners are smaller and the blur lighter |
+
+- A theme sets the Home Assistant colour variables, corner radius and border inside each card, so every element follows. The page background between the cards still follows the Home Assistant theme.
+- All cards switch at once when the select changes. *Native* and *Rounded* look as before, and *Native* stays the default.
+- The select is now on the dashboard's *Advanced setup* page (*Avanceret opsætning*), in the *Appearance* (*Udseende*) card. Existing dashboards get the new card by running the `battery_arbitrage.create_dashboard` service with `force: true`, which replaces the Solar AI dashboard with the bundled version.
+
+---
+
 ## [1.32.5] — 2026-11-27
 
 ### Fixed — Vores Elnet and Elnet Midt tariffs were not loaded

@@ -28,7 +28,7 @@ views:
       savings_today_entity: sensor.solar_ai_samlet_besparelse_i_dag
       solar_forecast_entity: sensor.solar_ai_solcelleprognose_48t_graf
       solar_actual_today_entity: sensor.foxessmodbus_solar_energy_today
-      prices_navigate_path: /battery-arbitrage/priser
+      prices_navigate_path: /solar-ai/priser
     - type: custom:solar-ai-mode-picker-card
       title: Opladningstilstand
       entity: select.solar_ai_ev_opladningstilstand
@@ -93,27 +93,27 @@ views:
       - icon: mdi:car-electric
         icon_color: blue
         label: EV
-        path: /battery-arbitrage/ev
+        path: /solar-ai/ev
       - icon: mdi:currency-eur
         icon_color: amber
         label: Priser
-        path: /battery-arbitrage/priser
+        path: /solar-ai/priser
       - icon: mdi:chart-timeline-variant
         icon_color: purple
         label: Historik
-        path: /battery-arbitrage/historik
+        path: /solar-ai/historik
       - icon: mdi:cog
         icon_color: cyan
         label: Indstillinger
-        path: /battery-arbitrage/indstillinger
+        path: /solar-ai/indstillinger
       - icon: mdi:format-list-bulleted-square
         icon_color: green
         label: Logs
-        path: /battery-arbitrage/logs
+        path: /solar-ai/logs
       - icon: mdi:tune-variant
         icon_color: blue-grey
         label: Avanceret
-        path: /battery-arbitrage/avanceret
+        path: /solar-ai/avanceret
 - title: EV
   path: ev
   icon: mdi:car-electric
@@ -159,7 +159,7 @@ views:
       savings_today_entity: sensor.solar_ai_samlet_besparelse_i_dag
       solar_forecast_entity: sensor.solar_ai_solcelleprognose_48t_graf
       solar_actual_today_entity: sensor.foxessmodbus_solar_energy_today
-      prices_navigate_path: /battery-arbitrage/priser
+      prices_navigate_path: /solar-ai/priser
     - type: markdown
       content: '### Indstillinger'
     - type: custom:solar-ai-entities-card
@@ -878,6 +878,14 @@ views:
         name: Elprodukt (udbyder)
       - entity: select.solar_ai_price_area
         name: Prisområde
+    - type: custom:solar-ai-entities-card
+      title: Udseende
+      icon_color: purple
+      icon: mdi:palette-swatch-outline
+      show_header_toggle: false
+      entities:
+      - entity: select.solar_ai_kortstil
+        name: Kortstil (tema)
     - type: custom:solar-ai-entities-card
       title: EV-lader
       icon_color: blue

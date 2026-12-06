@@ -1686,3 +1686,167 @@ class TestForecastSolarReader:
     async def test_empty_forecast_returns_empty(self):
         c = self._coord()
         assert await self._read(c, {"wh_hours": {}}) == {}
+
+
+class TestEvGridCost:
+    """v1.33.0 — the car's grid cost: car power up to the grid import, × buy price."""
+
+    H = 5 / 60  # one learning tick
+
+    def _coord(self):
+        c = object.__new__(BatteryArbitrageCoordinator)
+        c._stored = {}
+        return c
+
+    def test_car_on_grid_costs_its_power(self):
+        c = self._coord()
+        c._accumulate_ev_grid_cost(10.0, 10.5, 2.0, self.H)
+        s = c.get_ev_grid_cost_summary()
+        assert s["ev_grid_kwh_today"] == pytest.approx(10.0 * self.H, abs=0.01)
+        assert s["ev_grid_cost_today"] == pytest.approx(10.0 * self.H * 2.0, abs=0.01)
+
+    def test_only_the_grid_import_counts(self):
+        # car 3 kW, grid import 0.5 kW: sun or battery covers the rest
+        c = self._coord()
+        c._accumulate_ev_grid_cost(3.0, 0.5, 2.0, self.H)
+        assert c.get_ev_grid_cost_summary()["ev_grid_kwh_today"] == pytest.approx(0.5 * self.H, abs=0.01)
+
+    def test_no_import_or_no_car_costs_nothing(self):
+        c = self._coord()
+        c._accumulate_ev_grid_cost(10.0, 0.0, 2.0, self.H)   # car on sun/battery
+        c._accumulate_ev_grid_cost(0.0, 5.0, 2.0, self.H)    # house on grid, no car
+        assert c.get_ev_grid_cost_summary() == {"ev_grid_cost_today": 0.0, "ev_grid_kwh_today": 0.0}
+        assert c._stored.get("ev_grid_cost_log", []) == []
+
+    def test_ticks_add_up_within_the_day(self):
+        c = self._coord()
+        for _ in range(12):                                   # one hour at 6 kW, 1.5 per kWh
+            c._accumulate_ev_grid_cost(6.0, 7.0, 1.5, self.H)
+        s = c.get_ev_grid_cost_summary()
+        assert s["ev_grid_kwh_today"] == pytest.approx(6.0, abs=0.01)
+        assert s["ev_grid_cost_today"] == pytest.approx(9.0, abs=0.01)
+
+    def test_yesterday_is_not_today(self):
+        c = self._coord()
+        c._stored["ev_grid_cost_log"] = [{"date": "2000-01-01", "dkk": 50.0, "kwh": 20.0}]
+        assert c.get_ev_grid_cost_summary()["ev_grid_cost_today"] == 0.0
+        c._accumulate_ev_grid_cost(6.0, 7.0, 1.5, self.H)
+        assert len(c._stored["ev_grid_cost_log"]) == 2
+
+
+class TestModbusChargerEnergy:
+    """v1.33.0 — lifetime energy from Modbus power readings."""
+
+    T0 = datetime(2026, 12, 6, 10, 0, tzinfo=timezone.utc)
+
+    def _coord(self, start_kwh=268.2):
+        c = object.__new__(BatteryArbitrageCoordinator)
+        c._stored = {"charger_lifetime_energy_kwh": start_kwh}
+        c._ev_modbus_energy_last = None
+        return c
+
+    def test_first_reading_only_sets_the_baseline(self):
+        c = self._coord()
+        c._accumulate_modbus_charger_energy(10.0, self.T0)
+        assert c.get_charger_lifetime_energy_kwh() == pytest.approx(268.2)
+
+    def test_one_hour_at_ten_kw_adds_ten_kwh(self):
+        c = self._coord()
+        for i in range(361):                      # every 10 s for an hour
+            c._accumulate_modbus_charger_energy(10.0, self.T0 + timedelta(seconds=10 * i))
+        assert c.get_charger_lifetime_energy_kwh() == pytest.approx(278.2, abs=0.01)
+
+    def test_average_of_two_readings(self):
+        c = self._coord(0.0)
+        c._accumulate_modbus_charger_energy(0.0, self.T0)
+        c._accumulate_modbus_charger_energy(7.2, self.T0 + timedelta(seconds=60))
+        assert c.get_charger_lifetime_energy_kwh() == pytest.approx(3.6 / 60, abs=1e-4)
+
+    def test_a_long_gap_is_not_counted(self):
+        c = self._coord(0.0)
+        c._accumulate_modbus_charger_energy(10.0, self.T0)
+        c._accumulate_modbus_charger_energy(10.0, self.T0 + timedelta(minutes=10))
+        assert c.get_charger_lifetime_energy_kwh() == 0.0
+        c._accumulate_modbus_charger_energy(10.0, self.T0 + timedelta(minutes=10, seconds=36))
+        assert c.get_charger_lifetime_energy_kwh() == pytest.approx(0.1, abs=1e-4)
+
+    def test_no_car_adds_nothing(self):
+        c = self._coord()
+        for i in range(10):
+            c._accumulate_modbus_charger_energy(0.0, self.T0 + timedelta(seconds=10 * i))
+        assert c.get_charger_lifetime_energy_kwh() == pytest.approx(268.2)
+
+
+class TestShortTermSolarRestore:
+    """v1.33.0 — the short-term solar correction survives a restart."""
+
+    NOW = datetime(2026, 12, 6, 9, 40, tzinfo=timezone.utc)
+
+    def _coord(self, residuals):
+        c = object.__new__(BatteryArbitrageCoordinator)
+        c._stored = {"st_solar_residuals": residuals}
+        c._st_solar_decay_hours = 2.0
+        c._st_solar_residuals = []
+        c._st_solar_factor = 1.0
+        return c
+
+    def _r(self, minutes_ago, ratio):
+        end = self.NOW - timedelta(minutes=minutes_ago)
+        return {"slot_end": end.isoformat(), "actual_w": 1000.0, "forecast_w": 900.0, "ratio": ratio}
+
+    def test_recent_residuals_restore_the_factor(self):
+        c = self._coord([self._r(70, 1.4), self._r(55, 1.2), self._r(40, 1.1), self._r(25, 1.3), self._r(10, 1.2)])
+        c._restore_short_term_solar(self.NOW)
+        assert len(c._st_solar_residuals) == 5
+        assert c._st_solar_factor == pytest.approx((1.2 + 1.1 + 1.3 + 1.2) / 4)
+        assert c.get_short_term_solar_factor(0.0) == pytest.approx(1.2)
+
+    def test_residuals_older_than_the_window_are_dropped(self):
+        c = self._coord([self._r(180, 0.5), self._r(150, 0.5), self._r(20, 1.25)])
+        c._restore_short_term_solar(self.NOW)
+        assert [r["ratio"] for r in c._st_solar_residuals] == [1.25]
+        assert c._st_solar_factor == pytest.approx(1.25)
+
+    def test_nothing_stored_means_neutral(self):
+        c = self._coord([])
+        c._restore_short_term_solar(self.NOW)
+        assert c._st_solar_residuals == []
+        assert c.get_short_term_solar_factor(0.0) == 1.0
+
+    def test_bad_entries_are_ignored(self):
+        c = self._coord([{"slot_end": "nonsense", "ratio": 2.0}, {"ratio": 1.5}, self._r(15, 1.1)])
+        c._restore_short_term_solar(self.NOW)
+        assert c._st_solar_factor == pytest.approx(1.1)
+
+
+class TestSolarForecastRestore:
+    """v1.33.0 — the last solar forecast is restored after a restart."""
+
+    NOW = datetime(2026, 12, 6, 10, 3, tzinfo=timezone.utc)
+    DATA = {"rates": [{"start": "2026-12-06T10:00:00+00:00", "value": 2500.0}],
+            "p10": {"2026-12-06T10:00:00+00:00": 1800.0}}
+
+    def _coord(self, data, iso):
+        c = object.__new__(BatteryArbitrageCoordinator)
+        c._stored = {"solar_rates_cache": data, "solar_rates_cache_iso": iso}
+        c._cached_solar_rates = {}
+        c._solar_p10_w_by_start = {}
+        return c
+
+    def test_recent_forecast_is_restored(self):
+        c = self._coord(self.DATA, (self.NOW - timedelta(minutes=20)).isoformat())
+        c._restore_solar_forecast(self.NOW)
+        assert c._cached_solar_rates == self.DATA
+        assert c._solar_p10_w_by_start == self.DATA["p10"]
+
+    def test_old_forecast_is_not_restored(self):
+        c = self._coord(self.DATA, (self.NOW - timedelta(hours=13)).isoformat())
+        c._restore_solar_forecast(self.NOW)
+        assert c._cached_solar_rates == {}
+
+    def test_missing_or_bad_data_is_ignored(self):
+        for data, iso in ((None, self.NOW.isoformat()), ({"rates": []}, self.NOW.isoformat()),
+                          (self.DATA, "nonsense"), (self.DATA, None)):
+            c = self._coord(data, iso)
+            c._restore_solar_forecast(self.NOW)
+            assert c._cached_solar_rates == {}

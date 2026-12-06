@@ -363,6 +363,10 @@ class BatteryArbitrageCoordinator(DataUpdateCoordinator):
         self._prev_soc: float | None = None  # Previous tick SoC for capacity learning
         # Split-poll cache: tariff data refreshed hourly, live state refreshed every tick
         self._cached_solar_rates: dict[str, Any] = {}
+        # v1.33.0 — True once the solar forecast has been fetched since start.
+        # A forecast restored from storage is used for planning, but the fetch
+        # keeps retrying every few minutes until a fresh one arrives.
+        self._solar_fetched_since_start: bool = False
         self._cached_grid_rates: dict[str, Any] = {}
         self._last_tariff_refresh: datetime | None = None
         # DSO tariff schedule: 24-entry list (index = local hour), refreshed daily
@@ -538,6 +542,9 @@ class BatteryArbitrageCoordinator(DataUpdateCoordinator):
         # house load and never triggered the "hold the battery for the EV"
         # export suppression.
         self._ev_modbus_last_power_w: float = 0.0
+        # v1.33.0 — previous Modbus power reading for the lifetime-energy
+        # counter (see _accumulate_modbus_charger_energy).
+        self._ev_modbus_energy_last: tuple[datetime, float] | None = None
         self._ev_last_rate_assert_ts: datetime | None = None  # v0.40.2 periodic re-assert
         # v0.40.5 — OCPP desync watchdog state
         self._ev_stuck_since_ts: datetime | None = None       # want-charge-but-not-delivering since
@@ -1192,6 +1199,8 @@ class BatteryArbitrageCoordinator(DataUpdateCoordinator):
             self._ev_battery_lock_prev_a = self._stored.get("ev_battery_lock_prev_a")
         # Restore enabled state — default OFF so user must consciously turn on
         self._enabled = self._stored.get("enabled", False)
+        self._restore_short_term_solar(datetime.now(timezone.utc))
+        self._restore_solar_forecast(datetime.now(timezone.utc))
         # v0.49.1 — restore the last good feed-in tariff so the export price is
         # correct immediately after a restart, instead of sitting at 0 until the
         # next successful daily tariff fetch.
@@ -1338,14 +1347,23 @@ class BatteryArbitrageCoordinator(DataUpdateCoordinator):
                 if solar_data and solar_data.get("rates"):
                     self._cached_solar_rates = solar_data
                     self._solar_p10_w_by_start = solar_data.get("p10", {}) or {}
+                    self._solar_fetched_since_start = True
+                    # v1.33.0 — kept with the stored data so the first plans
+                    # after a restart have a forecast while the solar source
+                    # is still loading (saved on the next learning tick).
+                    self._stored["solar_rates_cache"] = solar_data
+                    self._stored["solar_rates_cache_iso"] = now.isoformat()
                 elif solar_data is not None:
                     _LOGGER.warning("Solar forecast returned no rates — keeping cached data")
                     # A source is configured but returned nothing usable — only a
-                    # problem while we have nothing cached yet (cold start).
-                    solar_ok = bool(self._cached_solar_rates.get("rates"))
+                    # problem while we have nothing cached yet (cold start), or
+                    # only a forecast restored from storage (v1.33.0): retry soon.
+                    solar_ok = (bool(self._cached_solar_rates.get("rates"))
+                                and self._solar_fetched_since_start)
             except Exception as solar_err:
                 _LOGGER.warning("Solar forecast fetch failed (%s) — using cached/empty data", solar_err)
-                solar_ok = bool(self._cached_solar_rates.get("rates"))
+                solar_ok = (bool(self._cached_solar_rates.get("rates"))
+                            and self._solar_fetched_since_start)
 
             fresh_prices = False
             if self._setting(CONF_BUY_PRICE_MODE, DEFAULT_BUY_PRICE_MODE) == BUY_PRICE_MODE_PSTRYK:
@@ -3124,6 +3142,7 @@ class BatteryArbitrageCoordinator(DataUpdateCoordinator):
                 grid_import_kw=grid_import_kw,
                 buy_price_now=round(_buy_at(spot_ex_vat, now, current_local_hour), 4),
                 home_power_kw=max(0.0, home_power_w / 1000.0),
+                ev_power_kw=max(0.0, (ev_charge_power_w or 0) / 1000.0),
             )
         savings = self.get_savings_summary()
         actual_savings = self.get_actual_savings_summary()
@@ -3329,6 +3348,7 @@ class BatteryArbitrageCoordinator(DataUpdateCoordinator):
             **actual_savings,
             **self.get_export_income_summary(),
             **self.get_grid_balance_summary(),
+            **self.get_ev_grid_cost_summary(),
             **self.get_prediction_accuracy_summary(),
             **self.get_house_forecast_summary(),
         )
@@ -5265,6 +5285,40 @@ class BatteryArbitrageCoordinator(DataUpdateCoordinator):
             return None
         return round(eff, 4)
 
+    def _accumulate_ev_grid_cost(
+        self, ev_power_kw: float, grid_import_kw: float, buy_price: float, interval_h: float,
+    ) -> None:
+        """v1.33.0 — the car's grid cost: kWh the car took from the grid times
+        the buy price at the time, kept per day.
+
+        The car's grid share is its power up to the grid import: grid import
+        is counted against the car first, since the car is the large load and
+        when the battery runs the house, the grid is what feeds the car. Power
+        the car gets from the battery or the sun is not counted.
+        """
+        car_grid_kw = min(max(0.0, ev_power_kw or 0.0), max(0.0, grid_import_kw or 0.0))
+        if car_grid_kw <= 0 or buy_price <= 0:
+            return
+        kwh = car_grid_kw * interval_h
+        today = datetime.now().date().isoformat()
+        log: list[dict] = self._stored.setdefault("ev_grid_cost_log", [])
+        if not log or log[-1].get("date") != today:
+            log.append({"date": today, "dkk": 0.0, "kwh": 0.0})
+            if len(log) > 400:
+                del log[: len(log) - 400]
+        log[-1]["dkk"] = round(log[-1]["dkk"] + kwh * buy_price, 4)
+        log[-1]["kwh"] = round(log[-1]["kwh"] + kwh, 4)
+
+    def get_ev_grid_cost_summary(self) -> dict:
+        """v1.33.0 — today's car grid cost and kWh (0 when nothing logged today)."""
+        today = datetime.now().date().isoformat()
+        log: list[dict] = self._stored.get("ev_grid_cost_log", [])
+        entry = log[-1] if log and log[-1].get("date") == today else {}
+        return {
+            "ev_grid_cost_today": round(entry.get("dkk", 0.0), 2),
+            "ev_grid_kwh_today": round(entry.get("kwh", 0.0), 2),
+        }
+
     def _update_savings(
         self,
         mode: str,
@@ -5280,9 +5334,11 @@ class BatteryArbitrageCoordinator(DataUpdateCoordinator):
         grid_import_kw: float = 0.0,
         buy_price_now: float = 0.0,
         home_power_kw: float = 0.0,
+        ev_power_kw: float = 0.0,
     ) -> None:
         """Accumulate actual and missed DKK savings into today's daily log entry."""
         interval_h = LEARNING_TICK_INTERVAL_SECONDS / 3600  # 5/60 h
+        self._accumulate_ev_grid_cost(ev_power_kw, grid_import_kw, buy_price_now, interval_h)
 
         today = datetime.now().date().isoformat()
         log: list[dict] = self._stored.setdefault("savings_log", [])
@@ -5486,6 +5542,9 @@ class BatteryArbitrageCoordinator(DataUpdateCoordinator):
                 recent = [r["ratio"] for r in self._st_solar_residuals[-4:]]
                 if recent:
                     self._st_solar_factor = max(0.3, min(2.0, sum(recent) / len(recent)))
+                # v1.33.0 — kept with the stored data (saved on the next
+                # learning tick) so a restart does not reset the correction.
+                self._stored["st_solar_residuals"] = list(self._st_solar_residuals)
                 _LOGGER.debug(
                     "Short-term solar correction: slot %s actual=%.0fW "
                     "forecast=%.0fW ratio=%.3f → factor=%.3f (n=%d)",
@@ -5515,6 +5574,63 @@ class BatteryArbitrageCoordinator(DataUpdateCoordinator):
         if slot_forecast_w is not None and slot_forecast_w >= 0:
             self._st_solar_forecast_sum_w += float(slot_forecast_w)
             self._st_solar_forecast_count += 1
+
+    # A stored solar forecast older than this is not restored at start-up.
+    _SOLAR_CACHE_MAX_AGE_H = 12.0
+
+    def _restore_solar_forecast(self, now: datetime) -> None:
+        """v1.33.0 — restore the last solar forecast after a restart.
+
+        At start-up the solar source (Solcast, Forecast.Solar) may not have
+        loaded yet, and the forecast was not kept, so the first plans saw no
+        sun at all and could plan grid buys until the 5-minute retry got a
+        forecast. A forecast fetched less than _SOLAR_CACHE_MAX_AGE_H ago is
+        restored; past slots drop out by themselves.
+        """
+        data = self._stored.get("solar_rates_cache")
+        iso = self._stored.get("solar_rates_cache_iso")
+        if not isinstance(data, dict) or not data.get("rates") or not iso:
+            return
+        try:
+            fetched = datetime.fromisoformat(iso)
+        except (TypeError, ValueError):
+            return
+        if fetched.tzinfo is None:
+            fetched = fetched.replace(tzinfo=timezone.utc)
+        age_h = (now - fetched).total_seconds() / 3600.0
+        if age_h < 0 or age_h > self._SOLAR_CACHE_MAX_AGE_H:
+            return
+        self._cached_solar_rates = data
+        self._solar_p10_w_by_start = data.get("p10", {}) or {}
+
+    def _restore_short_term_solar(self, now: datetime) -> None:
+        """v1.33.0 — restore the short-term solar correction after a restart.
+
+        The residuals lived in memory only, so a restart reset the factor to
+        1.0. When the sun was beating the forecast, the first plan after a
+        restart saw too little sun and could buy from the grid at midday;
+        the next plan, once a new slot had closed, dropped the buy again.
+        Residuals younger than the decay window are restored and the factor
+        is recomputed from the last four, as during normal operation.
+        """
+        stored = self._stored.get("st_solar_residuals") or []
+        cutoff = now - timedelta(hours=self._st_solar_decay_hours)
+        kept: list[dict] = []
+        for r in stored:
+            try:
+                end = datetime.fromisoformat(r["slot_end"])
+                ratio = float(r["ratio"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if end.tzinfo is None:
+                end = end.replace(tzinfo=timezone.utc)
+            if cutoff <= end <= now + timedelta(minutes=15):
+                kept.append({**r, "ratio": ratio})
+        self._st_solar_residuals = kept[-8:]
+        recent = [r["ratio"] for r in self._st_solar_residuals[-4:]]
+        self._st_solar_factor = (
+            max(0.3, min(2.0, sum(recent) / len(recent))) if recent else 1.0)
+        self._stored["st_solar_residuals"] = list(self._st_solar_residuals)
 
     def get_short_term_solar_factor(self, hours_ahead: float = 0.0) -> float:
         """Return the short-term multiplier with linear decay toward 1.0
@@ -6675,6 +6791,7 @@ class BatteryArbitrageCoordinator(DataUpdateCoordinator):
             state = await backend.read_state()
         except Exception as err:  # noqa: BLE001
             _LOGGER.warning("FoxESS Modbus charger unreachable: %s", err)
+            self._ev_modbus_energy_last = None   # do not count across the gap
             self._ev_last_amps = 0
             self._ev_modbus_last_power_w = 0.0
             self._ev_last_reason = self._msg(
@@ -6684,6 +6801,9 @@ class BatteryArbitrageCoordinator(DataUpdateCoordinator):
             return {**self._ev_telemetry(0.0, 0, 0.0, self._ev_last_reason),
                     "ev_backend": "foxess_modbus", "ev_charger_online": False,
                     "charger_power_kw": 0.0}
+
+        self._accumulate_modbus_charger_energy(
+            float(state.get("power_kw") or 0.0), datetime.now(timezone.utc))
 
         ev_connected = state["connected"]
 
@@ -8182,6 +8302,30 @@ class BatteryArbitrageCoordinator(DataUpdateCoordinator):
         """Return the last N completed charger sessions, newest first."""
         log = self._stored.get("charger_session_log", [])
         return list(reversed(log[-n:]))
+
+    # Longest gap between two Modbus readings that is still counted.
+    _MODBUS_ENERGY_MAX_GAP_S = 120.0
+
+    def _accumulate_modbus_charger_energy(self, power_kw: float, now: datetime) -> None:
+        """v1.33.0 — the FoxESS Modbus charger has no energy register we read,
+        and the lifetime counter only grew from OCPP session totals, so it
+        stood still on the Modbus backend. Add the energy between two power
+        readings (their average × the time between them). A gap longer than
+        _MODBUS_ENERGY_MAX_GAP_S (lost connection, restart) is not counted.
+        The power register has 0.1 kW steps, so the total is approximate.
+        """
+        power_kw = max(0.0, power_kw)
+        last, self._ev_modbus_energy_last = self._ev_modbus_energy_last, (now, power_kw)
+        if last is None:
+            return
+        elapsed_s = (now - last[0]).total_seconds()
+        if elapsed_s <= 0 or elapsed_s > self._MODBUS_ENERGY_MAX_GAP_S:
+            return
+        kwh = (last[1] + power_kw) / 2.0 * elapsed_s / 3600.0
+        if kwh <= 0:
+            return
+        self._stored["charger_lifetime_energy_kwh"] = round(
+            float(self._stored.get("charger_lifetime_energy_kwh", 0.0)) + kwh, 4)
 
     def get_charger_lifetime_energy_kwh(self) -> float:
         """Total kWh delivered by the charger over its lifetime (under our watch)."""

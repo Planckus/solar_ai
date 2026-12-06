@@ -416,6 +416,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         if await async_create_dashboard(hass):
             coordinator._stored["dashboard_auto_created"] = True
             hass.async_create_task(coordinator._store.async_save(coordinator._stored))
+    # v1.33.0 — move a Solar AI dashboard still at /battery-arbitrage to
+    # /solar-ai, once. Never blocks setup.
+    if not coordinator._stored.get("dashboard_legacy_migrated"):
+        from .dashboard_setup import async_migrate_legacy_dashboard
+        if await async_migrate_legacy_dashboard(hass):
+            coordinator._stored["dashboard_legacy_migrated"] = True
+            hass.async_create_task(coordinator._store.async_save(coordinator._stored))
     # v0.51.0 — flag any missing custom Lovelace cards via Repairs (re-checked
     # each setup, so it clears once the user installs them). Only for users who
     # are on the bundled dashboard, to avoid noise for custom-dashboard setups.

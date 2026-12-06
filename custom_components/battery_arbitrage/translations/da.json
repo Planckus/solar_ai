@@ -301,6 +301,7 @@
       "import_cost": { "name": "Import-omkostning" },
       "net_grid_balance": { "name": "Netto el-balance" },
       "total_savings_today": { "name": "Samlet besparelse i dag" },
+      "ev_grid_cost_today": { "name": "Elbil netomkostning i dag" },
       "total_savings_all": { "name": "Samlet besparelse (i alt)" },
       "total_savings_range": { "name": "Samlet besparelse i periode" },
       "prediction_accuracy": { "name": "Forudsigelsesnøjagtighed" },
@@ -378,7 +379,7 @@
         "name": "Kortstil",
         "state": {
           "native": "Native Solar AI",
-          "rounded": "Rounded theme"
+          "rounded": "Rounded theme", "control_room": "Kontrolrum", "daylight": "Dagslys", "nordic": "Nordisk", "high_contrast": "Høj kontrast", "glass": "Glas"
         }
       },
       "ev_modbus_current_step": {
