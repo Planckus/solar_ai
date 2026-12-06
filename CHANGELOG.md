@@ -48,7 +48,7 @@ The *Card style* select (*Kortstil*) has five built-in themes next to *Native* a
 
 - A theme sets the Home Assistant colour variables, corner radius and border inside each card, so every element follows. The page background between the cards still follows the Home Assistant theme.
 - All cards switch at once when the select changes. *Native* and *Rounded* look as before, and *Native* stays the default.
-- The select is now on the dashboard's settings page under *Appearance*. Existing dashboards get the new card by running the `battery_arbitrage.create_dashboard` service with `force: true`, which replaces the Solar AI dashboard with the bundled version.
+- The select is now on the dashboard's *Advanced setup* page (*Avanceret opsætning*), in the *Appearance* (*Udseende*) card. Existing dashboards get the new card by running the `battery_arbitrage.create_dashboard` service with `force: true`, which replaces the Solar AI dashboard with the bundled version.
 
 ---
 

@@ -395,7 +395,7 @@ These select which devices receive the notifications enabled above. If no device
 
 ## Card style (theme)
 
-`select.*_card_style` (Danish installs: `select.*_kortstil`), on the dashboard's settings page under *Appearance*.
+`select.*_card_style` (Danish installs: `select.*_kortstil`), on the dashboard's *Advanced setup* page (*Avanceret opsætning*), in the *Appearance* (*Udseende*) card.
 
 | Option | Look |
 |---|---|

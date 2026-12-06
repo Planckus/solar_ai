@@ -407,7 +407,7 @@ Per-version detail is in the [CHANGELOG](CHANGELOG.md).
 - **Restart:** the solar forecast and the short-term solar correction are kept across a restart, so the first plans after it no longer see too little sun, or none, and buy at midday.
 - **Dashboard address:** the dashboard lives at `/solar-ai`. A Solar AI dashboard still at `/battery-arbitrage` is moved there once at start-up, with your edits kept; the old one is hidden from the sidebar and can then be deleted.
 - **Charger lifetime energy on the FoxESS Modbus backend:** it stood still, because it only counted OCPP sessions. It now adds up the charger's power readings.
-- **Colour themes:** the *Card style* select adds five built-in themes with their own colours and shape (*Control room*, *Daylight*, *Nordic*, *High contrast*, *Glass*) next to *Native* and *Rounded*, and it is now on the dashboard's settings page under *Appearance*. Existing dashboards get the new card by running `battery_arbitrage.create_dashboard` with `force: true`.
+- **Colour themes:** the *Card style* select adds five built-in themes with their own colours and shape (*Control room*, *Daylight*, *Nordic*, *High contrast*, *Glass*) next to *Native* and *Rounded*, and it is now on the dashboard's *Advanced setup* page, in the *Appearance* card. Existing dashboards get the new card by running `battery_arbitrage.create_dashboard` with `force: true`.
 
 ### v1.32.5 — Vores Elnet and Elnet Midt tariffs are loaded again
 
