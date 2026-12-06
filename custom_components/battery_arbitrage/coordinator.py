@@ -1195,6 +1195,7 @@ class BatteryArbitrageCoordinator(DataUpdateCoordinator):
             self._ev_battery_lock_prev_a = self._stored.get("ev_battery_lock_prev_a")
         # Restore enabled state — default OFF so user must consciously turn on
         self._enabled = self._stored.get("enabled", False)
+        self._restore_short_term_solar(datetime.now(timezone.utc))
         # v0.49.1 — restore the last good feed-in tariff so the export price is
         # correct immediately after a restart, instead of sitting at 0 until the
         # next successful daily tariff fetch.
@@ -5527,6 +5528,9 @@ class BatteryArbitrageCoordinator(DataUpdateCoordinator):
                 recent = [r["ratio"] for r in self._st_solar_residuals[-4:]]
                 if recent:
                     self._st_solar_factor = max(0.3, min(2.0, sum(recent) / len(recent)))
+                # v1.33.0 — kept with the stored data (saved on the next
+                # learning tick) so a restart does not reset the correction.
+                self._stored["st_solar_residuals"] = list(self._st_solar_residuals)
                 _LOGGER.debug(
                     "Short-term solar correction: slot %s actual=%.0fW "
                     "forecast=%.0fW ratio=%.3f → factor=%.3f (n=%d)",
@@ -5556,6 +5560,35 @@ class BatteryArbitrageCoordinator(DataUpdateCoordinator):
         if slot_forecast_w is not None and slot_forecast_w >= 0:
             self._st_solar_forecast_sum_w += float(slot_forecast_w)
             self._st_solar_forecast_count += 1
+
+    def _restore_short_term_solar(self, now: datetime) -> None:
+        """v1.33.0 — restore the short-term solar correction after a restart.
+
+        The residuals lived in memory only, so a restart reset the factor to
+        1.0. When the sun was beating the forecast, the first plan after a
+        restart saw too little sun and could buy from the grid at midday;
+        the next plan, once a new slot had closed, dropped the buy again.
+        Residuals younger than the decay window are restored and the factor
+        is recomputed from the last four, as during normal operation.
+        """
+        stored = self._stored.get("st_solar_residuals") or []
+        cutoff = now - timedelta(hours=self._st_solar_decay_hours)
+        kept: list[dict] = []
+        for r in stored:
+            try:
+                end = datetime.fromisoformat(r["slot_end"])
+                ratio = float(r["ratio"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if end.tzinfo is None:
+                end = end.replace(tzinfo=timezone.utc)
+            if cutoff <= end <= now + timedelta(minutes=15):
+                kept.append({**r, "ratio": ratio})
+        self._st_solar_residuals = kept[-8:]
+        recent = [r["ratio"] for r in self._st_solar_residuals[-4:]]
+        self._st_solar_factor = (
+            max(0.3, min(2.0, sum(recent) / len(recent))) if recent else 1.0)
+        self._stored["st_solar_residuals"] = list(self._st_solar_residuals)
 
     def get_short_term_solar_factor(self, hours_ahead: float = 0.0) -> float:
         """Return the short-term multiplier with linear decay toward 1.0

@@ -1775,3 +1775,45 @@ class TestModbusChargerEnergy:
         for i in range(10):
             c._accumulate_modbus_charger_energy(0.0, self.T0 + timedelta(seconds=10 * i))
         assert c.get_charger_lifetime_energy_kwh() == pytest.approx(268.2)
+
+
+class TestShortTermSolarRestore:
+    """v1.33.0 — the short-term solar correction survives a restart."""
+
+    NOW = datetime(2026, 12, 6, 9, 40, tzinfo=timezone.utc)
+
+    def _coord(self, residuals):
+        c = object.__new__(BatteryArbitrageCoordinator)
+        c._stored = {"st_solar_residuals": residuals}
+        c._st_solar_decay_hours = 2.0
+        c._st_solar_residuals = []
+        c._st_solar_factor = 1.0
+        return c
+
+    def _r(self, minutes_ago, ratio):
+        end = self.NOW - timedelta(minutes=minutes_ago)
+        return {"slot_end": end.isoformat(), "actual_w": 1000.0, "forecast_w": 900.0, "ratio": ratio}
+
+    def test_recent_residuals_restore_the_factor(self):
+        c = self._coord([self._r(70, 1.4), self._r(55, 1.2), self._r(40, 1.1), self._r(25, 1.3), self._r(10, 1.2)])
+        c._restore_short_term_solar(self.NOW)
+        assert len(c._st_solar_residuals) == 5
+        assert c._st_solar_factor == pytest.approx((1.2 + 1.1 + 1.3 + 1.2) / 4)
+        assert c.get_short_term_solar_factor(0.0) == pytest.approx(1.2)
+
+    def test_residuals_older_than_the_window_are_dropped(self):
+        c = self._coord([self._r(180, 0.5), self._r(150, 0.5), self._r(20, 1.25)])
+        c._restore_short_term_solar(self.NOW)
+        assert [r["ratio"] for r in c._st_solar_residuals] == [1.25]
+        assert c._st_solar_factor == pytest.approx(1.25)
+
+    def test_nothing_stored_means_neutral(self):
+        c = self._coord([])
+        c._restore_short_term_solar(self.NOW)
+        assert c._st_solar_residuals == []
+        assert c.get_short_term_solar_factor(0.0) == 1.0
+
+    def test_bad_entries_are_ignored(self):
+        c = self._coord([{"slot_end": "nonsense", "ratio": 2.0}, {"ratio": 1.5}, self._r(15, 1.1)])
+        c._restore_short_term_solar(self.NOW)
+        assert c._st_solar_factor == pytest.approx(1.1)

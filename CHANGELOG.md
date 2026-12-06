@@ -17,6 +17,10 @@ A new sensor, *EV grid cost today* (*Elbil netomkostning i dag*), shows what the
 
 *Total savings today* is unchanged. Grid charging does not lower it, because it compares with buying everything from the grid, and the car's grid charging costs exactly that; the new sensor shows that cost on its own.
 
+### Fixed — a restart no longer resets the short-term solar correction
+
+Every 15 minutes Solar AI compares actual solar production with the forecast and corrects the next two hours by the ratio over the last hour. The samples were kept in memory only, so a restart reset the correction to neutral. When the sun was producing more than forecast, the first plan after a restart therefore saw too little sun and could plan a grid buy at midday; the next plan, once a new 15-minute slot had closed, dropped it again. The samples are now kept with the stored data, and samples younger than two hours are restored at start-up.
+
 ### Fixed — charger lifetime energy on the FoxESS Modbus backend
 
 *Charger lifetime energy* (*Lader livstidsenergi*) only grew from the totals of completed OCPP sessions, so on the FoxESS Modbus backend it never changed. It now adds the energy between two power readings from the charger (their average × the time between them) on every EV control tick. The power register has 0.1 kW steps, so the total is accurate to a few percent. A gap over 2 minutes between readings, after a lost connection or a restart, is not counted. Energy delivered before this release is not added afterwards. The OCPP backend is unchanged.
