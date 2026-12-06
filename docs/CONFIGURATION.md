@@ -405,6 +405,7 @@ These select which devices receive the notifications enabled above. If no device
 | Daylight | Own colours: white cards, dark text, blue, green and red accents |
 | Nordic | Own colours: dark slate cards, frost-blue accents, muted green, yellow and red |
 | High contrast | Own colours: black cards, white text, bright accents, strong borders |
+| Glass | Own colours: translucent frosted cards with a soft blue and amber glow; smaller corners and lighter blur on screens up to 600 px wide |
 
 All Solar AI cards switch at once. Themes with their own colours do not change the page background between the cards, which follows the Home Assistant theme.
 

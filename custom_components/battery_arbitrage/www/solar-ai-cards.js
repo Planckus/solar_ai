@@ -180,6 +180,28 @@
         '--error-color': '#ff5252', '--info-color': '#40c4ff',
       },
     },
+    // Glass: translucent frosted cards. Each card carries its own soft blue
+    // and amber glow under the tint, so it reads as glass on a flat Home
+    // Assistant background too; over a wallpaper the backdrop blur shows it.
+    glass: {
+      violet: '#bf5af2', radius: '22px', radiusSm: '14px',
+      border: '1px solid rgba(255,255,255,0.14)',
+      surface: 'linear-gradient(160deg, rgba(255,255,255,0.12) 0%, rgba(255,255,255,0.02) 45%), '
+        + 'radial-gradient(120% 140% at 0% 0%, rgba(64,110,180,0.38), transparent 60%), '
+        + 'radial-gradient(120% 140% at 100% 100%, rgba(170,105,60,0.26), transparent 60%), '
+        + 'rgba(16,22,36,0.62)',
+      backdrop: 'blur(18px) saturate(150%)',
+      shadow: '0 8px 32px rgba(0,0,0,0.35), inset 0 1px 0 rgba(255,255,255,0.10)',
+      mobile: { radius: '16px', backdrop: 'blur(10px) saturate(140%)', shadow: '0 4px 16px rgba(0,0,0,0.30), inset 0 1px 0 rgba(255,255,255,0.10)' },
+      vars: {
+        '--ha-card-background': 'rgba(16,22,36,0.62)', '--card-background-color': 'rgba(255,255,255,0.06)',
+        '--secondary-background-color': 'rgba(255,255,255,0.08)', '--primary-text-color': '#ffffff',
+        '--secondary-text-color': 'rgba(255,255,255,0.68)', '--disabled-text-color': 'rgba(255,255,255,0.40)',
+        '--divider-color': 'rgba(255,255,255,0.12)', '--primary-color': '#64d2ff',
+        '--success-color': '#30d158', '--warning-color': '#ff9f0a',
+        '--error-color': '#ff453a', '--info-color': '#64d2ff',
+      },
+    },
   };
 
   function getCardStyle(hass) {
@@ -208,11 +230,20 @@
         color: var(--primary-text-color);
       }
       ha-card {
-        background: var(--ha-card-background) !important;
+        background: ${theme.surface || 'var(--ha-card-background)'} !important;
         color: var(--primary-text-color) !important;
         border-radius: var(--sai-radius) !important;
         border: ${theme.border} !important;
+        ${theme.backdrop ? `backdrop-filter: ${theme.backdrop}; -webkit-backdrop-filter: ${theme.backdrop};` : ''}
+        ${theme.shadow ? `box-shadow: ${theme.shadow} !important;` : ''}
       }
+      ${theme.mobile ? `@media (max-width: 600px) {
+        :host { --sai-radius: ${theme.mobile.radius}; }
+        ha-card {
+          backdrop-filter: ${theme.mobile.backdrop}; -webkit-backdrop-filter: ${theme.mobile.backdrop};
+          box-shadow: ${theme.mobile.shadow} !important;
+        }
+      }` : ''}
     `;
     }
     if (mode !== 'rounded') return '';

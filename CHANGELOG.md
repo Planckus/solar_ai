@@ -19,7 +19,7 @@ A new sensor, *EV grid cost today* (*Elbil netomkostning i dag*), shows what the
 
 ### Added — colour themes for the dashboard cards
 
-The *Card style* select (*Kortstil*) has four built-in themes next to *Native* and *Rounded*. Each sets its own colours and shape for every Solar AI card, independent of the Home Assistant theme:
+The *Card style* select (*Kortstil*) has five built-in themes next to *Native* and *Rounded*. Each sets its own colours and shape for every Solar AI card, independent of the Home Assistant theme:
 
 | Theme | Look |
 |---|---|
@@ -27,6 +27,7 @@ The *Card style* select (*Kortstil*) has four built-in themes next to *Native* a
 | Daylight (*Dagslys*) | White cards, dark text, blue, green and red accents |
 | Nordic (*Nordisk*) | Dark slate cards, frost-blue accents, muted green, yellow and red |
 | High contrast (*Høj kontrast*) | Black cards, white text, bright accents and strong borders |
+| Glass (*Glas*) | Translucent frosted cards with a soft blue and amber glow, a light top edge and soft shadows. Each card carries its own glow, so it reads as glass on a flat background; over a wallpaper the background blur shows through. On screens up to 600 px wide the corners are smaller and the blur lighter |
 
 - A theme sets the Home Assistant colour variables, corner radius and border inside each card, so every element follows. The page background between the cards still follows the Home Assistant theme.
 - All cards switch at once when the select changes. *Native* and *Rounded* look as before, and *Native* stays the default.

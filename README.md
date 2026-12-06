@@ -115,7 +115,7 @@ Solar AI decides within limits you set. Each one is a number, switch or picker o
 
 | Setting | What it decides | Default |
 |---|---|---|
-| Card style (theme) | The look of every Solar AI card: *Native* (your Home Assistant theme), *Rounded*, or a built-in theme with its own colours and shape: *Control room*, *Daylight*, *Nordic* or *High contrast*. All cards switch at once. The page background between the cards follows the Home Assistant theme | Native |
+| Card style (theme) | The look of every Solar AI card: *Native* (your Home Assistant theme), *Rounded*, or a built-in theme with its own colours and shape: *Control room*, *Daylight*, *Nordic*, *High contrast* or *Glass* (translucent frosted cards). All cards switch at once. The page background between the cards follows the Home Assistant theme | Native |
 
 The [configuration reference](docs/CONFIGURATION.md) describes every setting in full.
 
@@ -404,7 +404,7 @@ For installs on a Raspberry Pi / SD card, also enable the [disk-space alarm](#di
 Per-version detail is in the [CHANGELOG](CHANGELOG.md).
 
 - **New sensor *EV grid cost today*:** what the car's charging from the grid cost today, with the kWh as an attribute. Charging from the battery or the sun is not counted.
-- **Colour themes:** the *Card style* select adds four built-in themes with their own colours and shape (*Control room*, *Daylight*, *Nordic*, *High contrast*) next to *Native* and *Rounded*, and it is now on the dashboard's settings page under *Appearance*. Existing dashboards get the new card by running `battery_arbitrage.create_dashboard` with `force: true`.
+- **Colour themes:** the *Card style* select adds five built-in themes with their own colours and shape (*Control room*, *Daylight*, *Nordic*, *High contrast*, *Glass*) next to *Native* and *Rounded*, and it is now on the dashboard's settings page under *Appearance*. Existing dashboards get the new card by running `battery_arbitrage.create_dashboard` with `force: true`.
 
 ### v1.32.5 — Vores Elnet and Elnet Midt tariffs are loaded again
 
