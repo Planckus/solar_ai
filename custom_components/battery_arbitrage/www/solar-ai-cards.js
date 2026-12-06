@@ -1161,6 +1161,291 @@
     console.error('Solar AI: failed to register <solar-ai-grid-card>', err);
   }
 
+  // ------------------------------------------------------------ price card
+  //
+  // v1.34.0 — buy/sell prices for the next 24 hours as bars, with the current,
+  // cheapest and highest price on top and the planned buy and sell hours
+  // marked under the bars. Pressing a bar shows that hour's prices in the
+  // first box; pressing it again (or the current hour) goes back to now.
+
+  const PRICE_L10N = {
+    en: {
+      buy: 'Buy', sell: 'Sell', now: 'Now', cheapest: 'Cheapest', priciest: 'Highest',
+      today: 'Today', tomorrow: 'Tomorrow', tomorrow_lc: 'tomorrow', at: 'at ',
+      axis_now: 'now', plan_buy: 'Planned buy', plan_sell: 'Planned sale',
+      hint: 'Press a bar to see the price for that hour.',
+      hint_picked: 'Press the bar again to go back to now.',
+      no_prices: 'No price data yet.',
+    },
+    da: {
+      buy: 'Køb', sell: 'Salg', now: 'Nu', cheapest: 'Billigst', priciest: 'Dyrest',
+      today: 'I dag', tomorrow: 'I morgen', tomorrow_lc: 'i morgen', at: 'kl. ',
+      axis_now: 'nu', plan_buy: 'Planlagt køb', plan_sell: 'Planlagt salg',
+      hint: 'Tryk på en søjle for at se prisen for den time.',
+      hint_picked: 'Tryk på søjlen igen for at vende tilbage til nu.',
+      no_prices: 'Ingen prisdata endnu.',
+    },
+  };
+  function pt(hass, key) {
+    const lang = hass && hass.language ? hass.language.slice(0, 2) : 'en';
+    const table = PRICE_L10N[lang] || PRICE_L10N.en;
+    return key in table ? table[key] : PRICE_L10N.en[key];
+  }
+
+  // Hourly averages of the forecast slots for the 24 hours starting at the
+  // current local hour. Each bar: {key, start, dayOffset, hour, buy, sell}.
+  function priceBars(slots, now, xField) {
+    const startNow = new Date(now); startNow.setMinutes(0, 0, 0);
+    const midnight = new Date(now); midnight.setHours(0, 0, 0, 0);
+    const groups = new Map();
+    (slots || []).forEach((s) => {
+      const d = new Date(s[xField]);
+      const buy = Number(s.buy);
+      const sell = Number(s.sell);
+      if (isNaN(d.getTime()) || !Number.isFinite(buy) || !Number.isFinite(sell)) return;
+      const h = new Date(d); h.setMinutes(0, 0, 0);
+      if (h < startNow) return;
+      const key = h.getTime();
+      const g = groups.get(key) || { start: h, buy: 0, sell: 0, n: 0 };
+      g.buy += buy; g.sell += sell; g.n += 1;
+      groups.set(key, g);
+    });
+    return [...groups.keys()].sort((a, b) => a - b).slice(0, 24).map((key) => {
+      const g = groups.get(key);
+      const dayStart = new Date(g.start); dayStart.setHours(0, 0, 0, 0);
+      return {
+        key: String(key), start: g.start, hour: g.start.getHours(),
+        dayOffset: Math.round((dayStart - midnight) / 86400000),
+        buy: g.buy / g.n, sell: g.sell / g.n,
+      };
+    });
+  }
+
+  class SolarAiPriceCard extends SolarAiBaseCard {
+    constructor() {
+      super();
+      this._side = null;
+      this._pick = null;
+    }
+
+    setConfig(config) {
+      super.setConfig(config);
+      if (!config.entity) throw new Error('entity is required');
+    }
+
+    _watchedEntities() {
+      const c = this._config;
+      return [c.entity, c.plan_entity].filter(Boolean);
+    }
+    // The bars start at the current hour, so a new hour must redraw even when
+    // no entity changed.
+    _signature(hass) { return super._signature(hass) + '|h:' + new Date().getHours(); }
+    getCardSize() { return 5; }
+
+    _redraw() {
+      try { this._render(); this._applyCardStyle(); } catch (err) {
+        console.error('Solar AI card render error (' + this.tagName + '):', err);
+      }
+    }
+
+    _render() {
+      const c = this._config;
+      const hass = this._hass;
+      if (!hass) return;
+      const side = this._side || (c.side === 'sell' ? 'sell' : 'buy');
+      const other = side === 'buy' ? 'sell' : 'buy';
+      const unit = currency(hass, c.entity) || 'DKK';
+      const bars = priceBars(attr(hass, c.entity, c.path || 'slots', []), new Date(), c.x_field || 'iso');
+      if (this._pick && !bars.some((b) => b.key === this._pick)) this._pick = null;
+
+      const plan = c.plan_entity;
+      const hoursOf = (k) => new Set((attr(hass, plan, k, []) || []).map(Number));
+      const planBuy = [hoursOf('charge_hours_today'), hoursOf('charge_hours_tomorrow')];
+      const planSell = [hoursOf('export_hours_today'), hoursOf('export_hours_tomorrow')];
+      const markOf = (b) => {
+        if (!plan || b.dayOffset < 0 || b.dayOffset > 1) return null;
+        if (planBuy[b.dayOffset].has(b.hour)) return 'buy';
+        if (planSell[b.dayOffset].has(b.hour)) return 'sell';
+        return null;
+      };
+
+      const hh = (h) => String(h).padStart(2, '0');
+      const range = (b) => `${hh(b.hour)}–${hh((b.hour + 1) % 24)}`;
+      const dayWord = (b) => (b.dayOffset === 0 ? pt(hass, 'today') : pt(hass, 'tomorrow'));
+      const atWord = (b) => `${b.dayOffset > 0 ? pt(hass, 'tomorrow_lc') + ' ' : ''}${pt(hass, 'at')}${hh(b.hour)}`;
+      const sideBtn = (s) => `<button class="sa-side${s === side ? ' on' : ''}" data-side="${s}">${escapeHtml(pt(hass, s))}</button>`;
+
+      const head = `
+        <div class="sa-head">
+          ${c.title ? `<div class="sa-title">${c.icon ? `<ha-icon icon="${escapeHtml(c.icon)}" style="color:${NAMED_COLORS[c.icon_color] || c.icon_color || 'var(--primary-text-color)'};"></ha-icon>` : ''}${escapeHtml(c.title)}</div>` : '<div></div>'}
+          <div class="sa-sides">${sideBtn('buy')}${sideBtn('sell')}</div>
+        </div>`;
+
+      if (!bars.length) {
+        this._root.innerHTML = `<style>${BASE_CSS}${PRICE_CSS}</style><ha-card><div class="sa-inner">${head}
+          <div class="muted" style="font-size:15px;padding:12px 0;">${escapeHtml(pt(hass, 'no_prices'))}</div></div></ha-card>`;
+        this._bindSides();
+        return;
+      }
+
+      const vals = bars.map((b) => b[side]);
+      const mx = Math.max(...vals);
+      const mn = Math.min(...vals);
+      const iMin = vals.indexOf(mn);
+      const iMax = vals.indexOf(mx);
+      const lo = mn >= 0 ? mn * 0.85 : mn * 1.15;
+      const span = mx - lo || 1;
+      const rel = (v) => (mx === mn ? 0 : (v - mn) / (mx - mn));
+      const colorOf = (v) => {
+        const r = rel(v);
+        if (r < 0.25) return 'var(--success-color, #43a047)';
+        if (r < 0.55) return 'var(--warning-color, #ffa600)';
+        return 'var(--error-color, #db4437)';
+      };
+      // Low buy prices are good, low sell prices are not: colour by the
+      // customer's point of view.
+      const tone = (v) => (side === 'buy' ? colorOf(v) : colorOf(mx + mn - v));
+
+      const picked = this._pick ? bars.find((b) => b.key === this._pick) : null;
+      const focus = picked || bars[0];
+      const focusLabel = picked ? `${dayWord(picked)} ${range(picked)}` : `${pt(hass, 'now')}, ${range(bars[0])}`;
+
+      const box = (label, value, sub, extra) => `
+        <div class="tile sa-box${extra || ''}">
+          <div class="sa-box-l">${escapeHtml(label)}</div>
+          <div class="sa-box-v">${fmt(value, 2)}<span class="sa-unit"> ${unit}/kWh</span></div>
+          <div class="sa-box-s muted">${sub}</div>
+        </div>`;
+      const boxes = `
+        <div class="sa-boxes">
+          ${box(focusLabel, focus[side], `${escapeHtml(pt(hass, other))} ${fmt(focus[other], 2)}`, picked ? ' picked' : '')}
+          ${box(pt(hass, 'cheapest'), mn, escapeHtml(atWord(bars[iMin])))}
+          ${box(pt(hass, 'priciest'), mx, escapeHtml(atWord(bars[iMax])))}
+        </div>`;
+
+      const cols = bars.map((b, i) => {
+        const v = b[side];
+        const hPct = 10 + 86 * (v - lo) / span;
+        const isNow = i === 0;
+        const isPick = picked && picked.key === b.key;
+        const dim = picked && !isPick;
+        const label = (isNow || i === iMin || i === iMax) && !picked
+          ? `<div class="sa-blabel" style="bottom:calc(${hPct}% + 2px);">${fmt(v, 2)}</div>` : '';
+        const pickLabel = isPick ? `<div class="sa-blabel pick" style="bottom:calc(${hPct}% + 2px);">${fmt(v, 2)}</div>` : '';
+        const divider = i > 0 && b.hour === 0
+          ? `<div class="sa-midnight"><span>${escapeHtml(pt(hass, 'tomorrow_lc'))}</span></div>` : '';
+        const mark = markOf(b);
+        const axis = i === 0 ? pt(hass, 'axis_now') : (b.hour % 3 === 0 ? hh(b.hour) : '');
+        return `
+          <div class="sa-col" data-key="${b.key}" title="${escapeHtml(`${dayWord(b)} ${range(b)}: ${fmt(v, 2)} ${unit}/kWh`)}">
+            ${divider}
+            <div class="sa-plot">
+              ${label}${pickLabel}
+              <div class="sa-bar${isNow ? ' now' : ''}${isPick ? ' pick' : ''}"
+                   style="height:${hPct}%;background:${tone(v)};${dim ? 'opacity:0.35;' : ''}"></div>
+            </div>
+            <div class="sa-mark ${mark || ''}"></div>
+            <div class="sa-axis">${escapeHtml(axis)}</div>
+          </div>`;
+      }).join('');
+
+      const anyMark = bars.some((b) => markOf(b));
+      const legend = plan ? `
+        <div class="sa-legend">
+          <span><i class="sa-key buy"></i>${escapeHtml(pt(hass, 'plan_buy'))}</span>
+          <span><i class="sa-key sell"></i>${escapeHtml(pt(hass, 'plan_sell'))}</span>
+        </div>` : '';
+
+      this._root.innerHTML = `
+        <style>${BASE_CSS}${PRICE_CSS}</style>
+        <ha-card>
+        <div class="sa-inner">
+          ${head}
+          ${boxes}
+          <div class="sa-bars">${cols}</div>
+          ${anyMark || plan ? legend : ''}
+          <div class="sa-hint muted">${escapeHtml(pt(hass, picked ? 'hint_picked' : 'hint'))}</div>
+        </div>
+        </ha-card>
+      `;
+
+      this._bindSides();
+      this._root.querySelectorAll('.sa-col').forEach((col) => {
+        col.addEventListener('click', () => {
+          const key = col.dataset.key;
+          this._pick = (key === this._pick || key === bars[0].key) ? null : key;
+          this._redraw();
+        });
+      });
+    }
+
+    _bindSides() {
+      this._root.querySelectorAll('.sa-side').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          this._side = btn.dataset.side;
+          this._redraw();
+        });
+      });
+    }
+  }
+
+  const PRICE_CSS = `
+    .sa-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+    .sa-title { font-size: 17px; font-weight: 500; display: flex; align-items: center; gap: 8px; }
+    .sa-sides { display: inline-flex; border: 1px solid var(--divider-color); border-radius: 999px; overflow: hidden; flex-shrink: 0; }
+    button.sa-side {
+      all: unset; cursor: pointer; padding: 4px 14px; font-size: 14px;
+      color: var(--secondary-text-color);
+    }
+    button.sa-side.on { background: var(--primary-color); color: var(--text-primary-color, #fff); }
+    .sa-boxes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 14px; }
+    .sa-box { text-align: left; padding: 10px; min-width: 0; }
+    .sa-box.picked { outline: 2px solid var(--primary-color); outline-offset: -2px; }
+    .sa-box-l { font-size: 13px; color: var(--secondary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .sa-box-v { font-size: 22px; font-weight: 600; margin-top: 2px; white-space: nowrap; }
+    .sa-unit { font-size: 12px; font-weight: 400; color: var(--secondary-text-color); }
+    .sa-box-s { font-size: 13px; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .sa-bars { display: flex; gap: 2px; height: 170px; padding-top: 18px; }
+    .sa-col { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; position: relative; cursor: pointer; }
+    .sa-plot { flex: 1; position: relative; display: flex; align-items: flex-end; }
+    .sa-bar { width: 100%; border-radius: 3px 3px 0 0; transition: opacity 0.15s; }
+    .sa-bar.now { outline: 2px solid var(--primary-text-color); outline-offset: 1px; }
+    .sa-bar.pick { outline: 2px solid var(--primary-color); outline-offset: 1px; }
+    .sa-blabel {
+      position: absolute; left: 50%; transform: translateX(-50%); font-size: 11px;
+      white-space: nowrap; color: var(--primary-text-color); pointer-events: none; z-index: 1;
+    }
+    .sa-blabel.pick { font-weight: 600; color: var(--primary-color); }
+    .sa-midnight {
+      position: absolute; left: -2px; top: -18px; bottom: 18px;
+      border-left: 1px dashed var(--secondary-text-color); pointer-events: none;
+    }
+    .sa-midnight span { position: absolute; top: 0; left: 3px; font-size: 11px; color: var(--secondary-text-color); white-space: nowrap; }
+    .sa-mark { height: 4px; margin-top: 3px; border-radius: 2px; }
+    .sa-mark.buy, .sa-key.buy { background: var(--info-color, #039be5); }
+    .sa-mark.sell, .sa-key.sell { background: var(--accent-color, #ff9800); }
+    .sa-axis { height: 14px; font-size: 11px; color: var(--secondary-text-color); white-space: nowrap; overflow: visible; margin-top: 1px; }
+    .sa-legend { display: flex; gap: 14px; font-size: 13px; color: var(--secondary-text-color); margin-top: 8px; flex-wrap: wrap; }
+    .sa-legend span { display: inline-flex; align-items: center; gap: 5px; }
+    .sa-key { display: inline-block; width: 12px; height: 4px; border-radius: 2px; }
+    .sa-hint { font-size: 13px; margin-top: 6px; }
+    @media (max-width: 480px) {
+      .sa-box { padding: 8px 6px; }
+      .sa-box-v { font-size: 18px; }
+      .sa-unit { display: none; }
+      .sa-box-l, .sa-box-s { font-size: 12px; }
+      .sa-bars { height: 150px; gap: 1px; }
+      .sa-blabel { font-size: 10px; }
+    }
+  `;
+
+  try {
+    customElements.define('solar-ai-price-card', SolarAiPriceCard);
+    console.info('Solar AI: registered <solar-ai-price-card>');
+  } catch (err) {
+    console.error('Solar AI: failed to register <solar-ai-price-card>', err);
+  }
+
   // ---------------------------------------------------------- entities card
 
   const DOMAIN_ICONS = {
@@ -1592,6 +1877,7 @@
     { type: 'solar-ai-mode-picker-card', name: 'Solar AI Mode Picker', description: 'EV charge-mode selector.' },
     { type: 'solar-ai-chart-card', name: 'Solar AI Chart', description: 'Self-contained price/solar/savings chart.' },
     { type: 'solar-ai-grid-card', name: 'Solar AI Hour Grid', description: '24-hour toggle/heatmap/timeline grid.' },
+    { type: 'solar-ai-price-card', name: 'Solar AI Prices', description: 'Next 24 hours of buy and sell prices as bars, with plan marks.' },
     { type: 'solar-ai-view-card', name: 'Solar AI View Stack', description: 'Width-capped, centered stack of any cards.' },
     { type: 'solar-ai-nav-card', name: 'Solar AI Nav', description: 'Button row that navigates between views.' },
     { type: 'solar-ai-entities-card', name: 'Solar AI Entities', description: 'Entity list with colored icon badges.' },
