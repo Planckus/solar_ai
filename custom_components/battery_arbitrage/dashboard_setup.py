@@ -62,14 +62,18 @@ _ENTITY_ID_RE = re.compile(
 )
 
 # v1.20.2 — the bundled YAML also hardcodes the dashboard's OWN url_path in
-# every navigation target (`/battery-arbitrage/priser` and the nav card). The
+# every navigation target (`/solar-ai/priser`, before v1.33.0
+# `/battery-arbitrage/priser`, and the nav card). The
 # integration creates the dashboard at DASHBOARD_URL_PATH, so on any install
 # but the author's those links pointed at a dashboard that does not exist and
 # Home Assistant fell back to the default one. Reported as issue #4. Only the
 # leading dashboard path is rewritten; `/config/integrations/integration/
 # battery_arbitrage` is the integration's own settings page, spelled with an
 # underscore, and is left alone.
-_YAML_DASHBOARD_PATH = "/battery-arbitrage/"
+# v1.33.0 — the YAML now uses `/solar-ai/`, the same path the integration
+# creates the dashboard at, so the rewrite is a no-op for the integration's own
+# dashboard and a hand-imported copy at `/solar-ai` works as written.
+_YAML_DASHBOARD_PATH = "/solar-ai/"
 
 # v1.20.2 — one notification switch exists per discovered mobile app, named
 # after that device, so its entity id differs on every install. The YAML can

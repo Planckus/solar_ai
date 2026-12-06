@@ -359,7 +359,7 @@ To import it:
 
 The dashboard now renders — no HACS card installs needed, since every custom card it uses (`solar-ai-status-card`, `solar-ai-chart-card`, etc.) ships with the integration itself and registers automatically. If you see "Custom element doesn't exist" messages, restart Home Assistant once (this re-runs the card registration) and hard-refresh the browser.
 
-**A hand-imported copy is used exactly as written — two things in it are install-specific.** The YAML contains fixed entity ids, and fixed navigation targets (`/battery-arbitrage/…`) pointing at the dashboard's own url_path. Cards that stay empty are the first; nav buttons that land on the wrong dashboard are the second, and they will be wrong unless your dashboard happens to sit at that exact url_path. See [Dashboard entity ids](#dashboard-entity-ids) for why. The automatic path above rewrites them for you; a hand-pasted copy is used exactly as written. Either let the integration create the dashboard instead (`battery_arbitrage.create_dashboard` with `force: true`), or edit the affected cards to point at your own entities. A Repairs issue lists which ids did not match.
+**A hand-imported copy is used exactly as written — two things in it are install-specific.** The YAML contains fixed entity ids, and fixed navigation targets (`/solar-ai/…`, before v1.33.0 `/battery-arbitrage/…`) pointing at the dashboard's own url_path. Cards that stay empty are the first; nav buttons that land on the wrong dashboard are the second, and they will be wrong unless your dashboard happens to sit at that exact url_path. See [Dashboard entity ids](#dashboard-entity-ids) for why. The automatic path above rewrites them for you; a hand-pasted copy is used exactly as written. Either let the integration create the dashboard instead (`battery_arbitrage.create_dashboard` with `force: true`), or edit the affected cards to point at your own entities. A Repairs issue lists which ids did not match.
 
 ### 7. Set your retailer price components
 
@@ -405,6 +405,7 @@ Per-version detail is in the [CHANGELOG](CHANGELOG.md).
 
 - **New sensor *EV grid cost today*:** what the car's charging from the grid cost today, with the kWh as an attribute. Charging from the battery or the sun is not counted.
 - **Restart:** the short-term solar correction is kept across a restart, so the first plan after it no longer sees too little sun and buys at midday.
+- **Dashboard address:** the bundled dashboard's navigation targets use `/solar-ai/`, the address the integration creates it at. A dashboard at `/battery-arbitrage` moves to `/solar-ai` by running `battery_arbitrage.create_dashboard` with `force: true` and then deleting the old dashboard.
 - **Charger lifetime energy on the FoxESS Modbus backend:** it stood still, because it only counted OCPP sessions. It now adds up the charger's power readings.
 - **Colour themes:** the *Card style* select adds five built-in themes with their own colours and shape (*Control room*, *Daylight*, *Nordic*, *High contrast*, *Glass*) next to *Native* and *Rounded*, and it is now on the dashboard's settings page under *Appearance*. Existing dashboards get the new card by running `battery_arbitrage.create_dashboard` with `force: true`.
 

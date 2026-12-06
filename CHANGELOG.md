@@ -25,6 +25,10 @@ Every 15 minutes Solar AI compares actual solar production with the forecast and
 
 *Charger lifetime energy* (*Lader livstidsenergi*) only grew from the totals of completed OCPP sessions, so on the FoxESS Modbus backend it never changed. It now adds the energy between two power readings from the charger (their average × the time between them) on every EV control tick. The power register has 0.1 kW steps, so the total is accurate to a few percent. A gap over 2 minutes between readings, after a lost connection or a restart, is not counted. Energy delivered before this release is not added afterwards. The OCPP backend is unchanged.
 
+### Changed — dashboard links use `/solar-ai`
+
+The bundled dashboard's navigation targets were written as `/battery-arbitrage/…` and rewritten to the dashboard's address when the integration built it. They now use `/solar-ai/…`, the address the integration creates the dashboard at, so a hand-imported copy at `/solar-ai` works without changes. A dashboard still at `/battery-arbitrage` moves by running `battery_arbitrage.create_dashboard` with `force: true`, which builds it at `/solar-ai`, and then deleting the old dashboard. `create_dashboard` with `url_path` still writes into any existing dashboard and points its links there.
+
 ### Added — colour themes for the dashboard cards
 
 The *Card style* select (*Kortstil*) has five built-in themes next to *Native* and *Rounded*. Each sets its own colours and shape for every Solar AI card, independent of the Home Assistant theme:
