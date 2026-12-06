@@ -129,9 +129,9 @@ The bundled dashboard, Danish edition, on a FoxESS H3 install. Savings totals an
 |---|---|
 | ![Front page with house load, solar, battery, grid and EV tiles, buy and sell price, charge mode picker and battery charge button](docs/images/dashboard-status.png) | ![24 hour buy and sell price chart and 48 hour solar forecast chart](docs/images/dashboard-charts.png) |
 
-| Prices & Plan: today's plan, price chart and price matrices | History: savings, trading gain and battery SoC |
+| Prices & Plan: price card with the planned buy and sell hours | History: savings, trading gain and battery SoC |
 |---|---|
-| ![Today's plan with buy and sell times, 24 hour price chart and buy and sell price matrices](docs/images/prices-plan.png) | ![Total savings, trading gain and a 24 hour battery state-of-charge chart](docs/images/history.png) |
+| ![Price card with the price now, the cheapest and highest price, a bar per hour for the next 24 hours and marks for the planned buy and sell hours](docs/images/prices-plan.png) | ![Total savings, trading gain and a 24 hour battery state-of-charge chart](docs/images/history.png) |
 
 | Settings: master switches and battery limits | Settings: optimiser and notifications |
 |---|---|
@@ -398,6 +398,12 @@ For installs on a Raspberry Pi / SD card, also enable the [disk-space alarm](#di
 ---
 
 ## Recent releases
+
+### v1.34.0 — a price card replaces the price matrices
+
+Per-version detail is in the [CHANGELOG](CHANGELOG.md).
+
+- **Price card:** the *Prices & Plan* page starts with the price now, the cheapest and the highest price in the next 24 hours, and a bar per hour. Pressing a bar shows that hour's buy and sell price. A toggle switches between buy and sell prices, and marks under the bars show the hours the plan buys or sells. It replaces the two price matrices, which could leave the current hour off-screen on a phone, and the 24-hour price chart on that page. Existing dashboards get it by running `battery_arbitrage.create_dashboard` with `force: true`.
 
 ### v1.33.0 — the car's grid cost today, colour themes, charger lifetime energy
 

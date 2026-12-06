@@ -257,6 +257,12 @@ views:
   cards:
   - type: custom:solar-ai-view-card
     cards:
+    - type: custom:solar-ai-price-card
+      title: Priser
+      icon: mdi:chart-bar
+      icon_color: amber
+      entity: sensor.solar_ai_kobspris_prognose
+      plan_entity: sensor.solar_ai_dagens_plan
     - type: markdown
       title: Prissammensætning
       content: '{% set spot_markup = states(''number.solar_ai_spotpris_tillaeg_elhandlertillaeg'') | float(0) %}
@@ -334,50 +340,6 @@ views:
         {% if kv | length == 2 %}**{{ kv[0] }}:** {{ kv[1] }}{% else %}{{ part }}{% endif %}
 
         {% endfor %}
-    - type: custom:solar-ai-chart-card
-      title: 24t priskort
-      icon: mdi:chart-bar
-      icon_color: amber
-      height: 260
-      x_type: hour_offset
-      series:
-      - entity: sensor.solar_ai_24h_priskort
-        path: slots
-        x: h
-        y: buy
-        type: bar
-        color: var(--error-color)
-        name: Køb (inkl. moms + tarif)
-      - entity: sensor.solar_ai_24h_priskort
-        path: slots
-        x: h
-        y: sell
-        type: bar
-        color: var(--success-color)
-        name: Salg (eksport)
-    - type: custom:solar-ai-grid-card
-      title: Købspris-matrix
-      icon: mdi:chart-bar
-      icon_color: red
-      subtitle: I dag (øverste række) og i morgen (nederste række), DKK/kWh.
-      mode: heatmap
-      entity: sensor.solar_ai_kobspris_prognose
-      path: slots
-      x_field: iso
-      value_field: buy
-      thresholds: [1.0, 1.5, 2.0]
-    - type: custom:solar-ai-grid-card
-      title: Salgspris-matrix
-      icon: mdi:chart-bar
-      icon_color: green
-      subtitle: I dag (øverste række) og i morgen (nederste række), DKK/kWh.
-      mode: heatmap
-      entity: sensor.solar_ai_kobspris_prognose
-      path: slots
-      x_field: iso
-      value_field: sell
-      thresholds: [0.4, 0.7, 1.0]
-      invert: true
     - type: custom:solar-ai-entities-card
       title: 24h prisstatistik
       icon_color: amber

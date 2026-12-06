@@ -9,6 +9,22 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [1.34.0] — 2026-12-06
+
+### Changed — a price card replaces the price matrices
+
+The *Prices & Plan* page starts with a new price card, `solar-ai-price-card`, in place of the buy-price and sell-price matrices and the 24-hour price chart, which showed the same prices. The matrices showed today and tomorrow as two rows of 24 cells, so on a phone the current hour could be off-screen and had to be scrolled to.
+
+- **Top row:** the price now, with the other side's price below it, and the cheapest and highest price in the next 24 hours with their hour.
+- **Bars:** the next 24 hours from the current hour, one bar per hour. Colour is relative to the window: green for the cheapest quarter of the range, red for the most expensive part. For sell prices the colours are reversed, so green is a good hour to sell. A dashed line marks midnight.
+- **Hour prices:** pressing a bar shows that hour's buy and sell price in the first box. Pressing it again, or pressing the current hour, goes back to now.
+- **Buy and sell:** a toggle switches the bars between buy and sell prices.
+- **Plan marks:** a mark under a bar shows an hour where the plan buys from the grid or sells from the battery, from *Today's plan*.
+
+The card fits a phone screen without sideways scrolling and uses the colours of the selected card style. Existing dashboards get the card by running `battery_arbitrage.create_dashboard` with `force: true`.
+
+---
+
 ## [1.33.0] — 2026-12-06
 
 ### Added — the car's grid cost today
