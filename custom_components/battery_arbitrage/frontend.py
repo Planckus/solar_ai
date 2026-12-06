@@ -22,6 +22,7 @@ prevent the integration's entities and EV/arbitrage logic from loading.
 """
 from __future__ import annotations
 
+import hashlib
 import logging
 from pathlib import Path
 
@@ -34,6 +35,14 @@ _LOGGER = logging.getLogger(__name__)
 _URL_BASE = f"/{DOMAIN}_static"
 _JS_FILENAME = "solar-ai-cards.js"
 _RESOURCE_PATH = f"{_URL_BASE}/{_JS_FILENAME}"
+
+
+def _bundle_digest(path: Path) -> str:
+    """First 8 hex characters of the bundle's SHA-256, or '' if unreadable."""
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()[:8]
+    except OSError:
+        return ""
 
 
 async def async_register_frontend(hass: HomeAssistant, version: str) -> None:
@@ -50,10 +59,11 @@ async def async_register_frontend(hass: HomeAssistant, version: str) -> None:
             StaticPathConfig(_URL_BASE, www_dir, cache_headers=True),
         ])
 
-        # Version-tagged query string busts the browser cache on every
-        # integration update, so a stale bundle never lingers after an
-        # upgrade the way an un-tagged URL would.
-        target_url = f"{_RESOURCE_PATH}?v={version}"
+        # The query string busts the browser cache, which keeps the bundle for
+        # 31 days: the version changes on every release, and the content hash
+        # changes whenever the file does, also between releases.
+        digest = await hass.async_add_executor_job(_bundle_digest, Path(www_dir) / _JS_FILENAME)
+        target_url = f"{_RESOURCE_PATH}?v={version}-{digest}" if digest else f"{_RESOURCE_PATH}?v={version}"
 
         data = hass.data.get("lovelace")
         resources = getattr(data, "resources", None) if data is not None else None

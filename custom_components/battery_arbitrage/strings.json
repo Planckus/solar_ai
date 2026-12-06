@@ -300,6 +300,7 @@
       "export_income": { "name": "Export income" },
       "import_cost": { "name": "Import cost" },
       "net_grid_balance": { "name": "Net grid balance" },
+      "period_summary": { "name": "Period summary" },
       "total_savings_today": { "name": "Total savings today" },
       "ev_grid_cost_today": { "name": "EV grid cost today" },
       "total_savings_all": { "name": "Total savings (all-time)" },
@@ -334,8 +335,8 @@
       "blocked_sell_hours": { "name": "Blocked sell hours" }
     },
     "date": {
-      "savings_range_start": { "name": "Savings range — from" },
-      "savings_range_end": { "name": "Savings range — to" }
+      "savings_range_start": { "name": "Period — from" },
+      "savings_range_end": { "name": "Period — to" }
     },
     "select": {
       "live_data_source": {

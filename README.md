@@ -399,6 +399,14 @@ For installs on a Raspberry Pi / SD card, also enable the [disk-space alarm](#di
 
 ## Recent releases
 
+### v1.35.0 — bought and sold per period
+
+Per-version detail is in the [CHANGELOG](CHANGELOG.md).
+
+- **Period report on the Logs page:** what was bought from and sold to the grid in a chosen period, in kWh and money, with the net total; the solar production and what solar and battery saved; the battery trades Solar AI made, with their totals; and each trade with date, time, kWh and price. Buttons pick today, this week, this month, last month or this year, and the from/to dates pick any other period. It replaces the session log table, which showed the 20 newest trades without dates. Existing dashboards get it by running `battery_arbitrage.create_dashboard` with `force: true`.
+- **Logs page tables:** *Charger session history* and *Price-floor blocks* are tables in the same style, with the date on every row. The price-floor table showed its rows as plain text before.
+- **Grid energy from the meter counters:** import cost and export income now come from the inverter's lifetime grid counters instead of adding up power readings, which overstated the energy. Past days get their kWh from Home Assistant's statistics; their amounts are unchanged.
+
 ### v1.34.0 — a price card replaces the price matrices
 
 Per-version detail is in the [CHANGELOG](CHANGELOG.md).
@@ -1254,7 +1262,7 @@ Per-event push toggles — **export started / stopped**, **charging started / st
 
 ### Export income
 
-`sensor.solar_ai_eksport_indtaegt` ("Solar AI Eksport-indtægt" / "Export income") tracks revenue from exported energy. Each coordinator tick it adds `feed-in kW × interval × export price` to a running total and to a per-day log. Attributes hold the rolled-up periods:
+`sensor.solar_ai_eksport_indtaegt` ("Solar AI Eksport-indtægt" / "Export income") tracks revenue from exported energy. Every 5 minutes it adds the kWh the inverter's lifetime export counter moved, times the export price, to a running total and to a per-day log. Without the counter it falls back to `feed-in kW × interval × export price`. Attributes hold the rolled-up periods:
 
 | Attribute | Period |
 |---|---|
@@ -1263,7 +1271,7 @@ Per-event push toggles — **export started / stopped**, **charging started / st
 | `last_30_days` | Trailing 30 days |
 | `this_month` | Calendar month to date |
 | `this_year` | Calendar year to date |
-| `daily` | List of `{date, dkk}` (last ~400 days) |
+| `daily` | List of `{date, dkk, kwh}` (last ~400 days) |
 
 The Prices page shows these as a chip row plus a daily-income bar chart.
 
@@ -1277,10 +1285,25 @@ Pair it with the feed-in kWh entity for energy totals and the export-price entit
 
 **Note — export income is gross.** `export_income` is export revenue only; it does **not** subtract what you pay to import. For the true net position, two companion sensors are provided (v0.48.0):
 
-- **`import_cost`** ("Import-omkostning" / "Import cost") — cumulative cost of **all** grid import (house load *and* battery grid-charging), `import kWh × full buy price` per tick, with the same period attributes.
+- **`import_cost`** ("Import-omkostning" / "Import cost") — cumulative cost of **all** grid import (house load *and* battery grid-charging): the kWh the lifetime import counter moved × full buy price, every 5 minutes, with the same period attributes.
 - **`net_grid_balance`** ("Netto el-balance" / "Net grid balance") — **export income − import cost** (can be negative if you're a net buyer), with `today` / `last_7_days` / `last_30_days` / `this_month` / `this_year` and a daily net series.
 
 The Prices page shows a net-balance card beside the export-income card.
+
+### Period report
+
+The Logs page starts with *Bought and sold in the period* (*Køb og salg i perioden*). It shows, for a chosen period:
+
+| Section | Content |
+|---|---|
+| Grid | Bought (import cost, kWh, average price), sold (export income, kWh, average price) and the net total: sold minus bought |
+| Solar | Solar production in kWh, and what solar and battery saved: the house's cost bought from the grid, minus bought, plus sold (the same figure as *Total savings in range*) |
+| Battery trades | The grid charges and battery sales Solar AI made: count, kWh and amount for each, and the net |
+| Trades | Each grid charge and battery sale with date, time, kWh, price and amount, newest first |
+
+Buttons set the period to today, this week, this month, last month or this year; the *Period from* and *Period to* dates (`date.solar_ai_besparelsesperiode_fra` / `_til`) set any other period. The same dates bound *Total savings in range* on the History page. The figures come from `sensor.solar_ai_periodeoversigt` (*Period summary*): its state is the net grid total, and the attributes hold the rest.
+
+kWh come from the inverter's lifetime grid and solar counters. Days recorded before v1.35.0 get their kWh from Home Assistant's long-term statistics of those counters at start-up; a day without statistics counts towards the amounts but not the kWh, and the card says how many such days the period has. Battery trades from v1.35.0 on take their kWh from the battery's charge and discharge counters, priced every 5 minutes; older trades keep the estimate from the change in state of charge.
 
 ---
 

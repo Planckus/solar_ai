@@ -198,3 +198,22 @@ force_stop_charger:
         number:
           min: 0
           mode: box
+
+set_report_period:
+  name: Set report period
+  description: >
+    Set the from and to dates of the period report on the Logs page (and the
+    savings range) to a preset period.
+  fields:
+    preset:
+      name: Period
+      description: The period to show.
+      required: true
+      selector:
+        select:
+          options:
+            - today
+            - this_week
+            - this_month
+            - last_month
+            - this_year

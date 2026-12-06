@@ -171,6 +171,15 @@ from .const import (
     EVCC_BATTERY_HOLD,
     EV_MODE_MIN_PV,
     FOXESS_BATTERY_CHARGE_TOTAL,
+    FOXESS_GRID_EXPORT_TOTAL,
+    FOXESS_GRID_IMPORT_TOTAL,
+    GRID_EXPORT_TOTAL_SUFFIX,
+    GRID_IMPORT_TOTAL_SUFFIX,
+    FOXESS_SOLAR_TOTAL,
+    SOLAR_TOTAL_SUFFIX,
+    COUNTER_MAX_GAP_S,
+    COUNTER_MAX_STEP_KWH,
+    PERIOD_TRADES_MAX,
     FOXESS_BATTERY_DISCHARGE_TOTAL,
     CAPACITY_MIN_SOC,
     CAPACITY_MAX_SOC,
@@ -515,6 +524,7 @@ class BatteryArbitrageCoordinator(DataUpdateCoordinator):
         self._cap_dis_total_start: float | None = None
         # Currently open export/charge session (closed when mode exits)
         self._open_action: dict | None = None
+        self._grid_counter_ids: dict[str, str] = {}
         # Currently open solar-floor-blocked event (closed when price rises
         # back above the floor and solar export resumes)
         # v0.36.0: renamed from `_open_floor_block` to `_current_floor_block`
@@ -957,6 +967,205 @@ class BatteryArbitrageCoordinator(DataUpdateCoordinator):
         ]
         return out
 
+    # ------------------------------------------------------------------ #
+    # Period report (v1.35.0)                                              #
+    # ------------------------------------------------------------------ #
+
+    def get_report_period(self) -> tuple[str, str]:
+        """The from/to dates (ISO) shared by the period report and the
+        savings range. Defaults to the last 30 days."""
+        today = datetime.now().date()
+        start = self._stored.get("savings_range_start") or (today - timedelta(days=30)).isoformat()
+        end = self._stored.get("savings_range_end") or today.isoformat()
+        return start, end
+
+    @staticmethod
+    def report_period_for(preset: str, today: date) -> tuple[date, date]:
+        """From/to dates for a period preset."""
+        if preset == "today":
+            return today, today
+        if preset == "this_week":
+            return today - timedelta(days=today.weekday()), today
+        if preset == "this_month":
+            return today.replace(day=1), today
+        if preset == "last_month":
+            last_day = today.replace(day=1) - timedelta(days=1)
+            return last_day.replace(day=1), last_day
+        if preset == "this_year":
+            return today.replace(month=1, day=1), today
+        raise ValueError(f"unknown period preset: {preset}")
+
+    async def async_set_report_period(self, preset: str) -> None:
+        start, end = self.report_period_for(preset, datetime.now().date())
+        self._stored["savings_range_start"] = start.isoformat()
+        self._stored["savings_range_end"] = end.isoformat()
+        await self._store.async_save(self._stored)
+        await self.async_request_refresh()
+
+    def get_period_summary(self) -> dict:
+        """Grid import and export, and the battery trades, for the report period.
+
+        Grid figures come from the daily logs: kWh and money per day. Days
+        recorded before the kWh were kept count towards the money but not the
+        kWh; `period_days_without_kwh` says how many. Battery trades are the
+        grid-charge and export sessions that started in the period.
+        """
+        start, end = self.get_report_period()
+        lo, hi = (start, end) if start <= end else (end, start)
+
+        def total(key: str) -> tuple[float, float, int]:
+            dkk = kwh = 0.0
+            missing = 0
+            for e in self._stored.get(key, []):
+                d = e.get("date", "")
+                if lo <= d <= hi:
+                    dkk += e.get("dkk", 0.0)
+                    if "kwh" in e and not e.get("kwh_partial"):
+                        kwh += e["kwh"]
+                    else:
+                        missing += 1
+            return dkk, kwh, missing
+
+        imp_dkk, imp_kwh, imp_missing = total("import_cost_log")
+        exp_dkk, exp_kwh, exp_missing = total("export_income_log")
+        days = {e.get("date") for key in ("import_cost_log", "export_income_log")
+                for e in self._stored.get(key, []) if lo <= e.get("date", "") <= hi}
+
+        solar_kwh = 0.0
+        solar_missing = 0
+        solar_by_date = {e.get("date"): e for e in self._stored.get("solar_energy_log", [])}
+        for d in days:
+            e = solar_by_date.get(d)
+            if e is None or "kwh" not in e or e.get("kwh_partial"):
+                solar_missing += 1
+            else:
+                solar_kwh += e.get("kwh", 0.0)
+        imp_by_date = {e.get("date"): e.get("dkk", 0.0) for e in self._stored.get("import_cost_log", [])}
+        exp_by_date = {e.get("date"): e.get("dkk", 0.0) for e in self._stored.get("export_income_log", [])}
+        saving = 0.0
+        saving_days = 0
+        for e in self._stored.get("baseline_cost_log", []):
+            d = e.get("date", "")
+            if lo <= d <= hi:
+                saving += e.get("dkk", 0.0) - imp_by_date.get(d, 0.0) + exp_by_date.get(d, 0.0)
+                saving_days += 1
+
+        trades = [t for t in self._stored.get("action_log", [])
+                  if lo <= str(t.get("start_ts", ""))[:10] <= hi]
+        bat = {"charge": [0, 0.0, 0.0], "export": [0, 0.0, 0.0]}
+        for t in trades:
+            row = bat.get(t.get("type"))
+            if row is None:
+                continue
+            row[0] += 1
+            row[1] += float(t.get("kwh", 0.0))
+            row[2] += float(t.get("dkk", 0.0))
+
+        def avg(dkk: float, kwh: float) -> float | None:
+            return round(dkk / kwh, 4) if kwh > 0 else None
+
+        return {
+            "period_start": lo,
+            "period_end": hi,
+            "period_days": len(days),
+            "period_days_without_kwh": max(imp_missing, exp_missing),
+            "period_import_kwh": round(imp_kwh, 2),
+            "period_import_cost": round(imp_dkk, 2),
+            "period_import_avg_price": avg(imp_dkk, imp_kwh) if not imp_missing else None,
+            "period_export_kwh": round(exp_kwh, 2),
+            "period_export_income": round(exp_dkk, 2),
+            "period_export_avg_price": avg(exp_dkk, exp_kwh) if not exp_missing else None,
+            "period_net": round(exp_dkk - imp_dkk, 2),
+            "period_solar_kwh": round(solar_kwh, 2),
+            "period_solar_days_without_kwh": solar_missing,
+            "period_saving": round(saving, 2) if saving_days else None,
+            "period_battery_charges": bat["charge"][0],
+            "period_battery_charge_kwh": round(bat["charge"][1], 2),
+            "period_battery_charge_cost": round(bat["charge"][2], 2),
+            "period_battery_sales": bat["export"][0],
+            "period_battery_sale_kwh": round(bat["export"][1], 2),
+            "period_battery_sale_income": round(bat["export"][2], 2),
+            "period_battery_net": round(bat["export"][2] - bat["charge"][2], 2),
+            "period_trades_count": len(trades),
+            "period_trades": [
+                {k: t.get(k) for k in ("type", "start_ts", "end_ts", "kwh", "dkk", "price")}
+                for t in reversed(trades[-PERIOD_TRADES_MAX:])
+            ],
+        }
+
+    async def async_backfill_grid_kwh(self) -> None:
+        """Fill in kWh for daily grid and solar log entries recorded before v1.35.0.
+
+        Runs at start-up for past days without kWh, or with kWh for only part
+        of the day (the upgrade day). Takes the daily change of the lifetime
+        grid and solar counters from Home Assistant's long-term statistics.
+        Today is left alone. Days without statistics keep no kWh; the money
+        figures are not touched.
+        """
+        try:
+            from homeassistant.components.recorder import get_instance  # noqa: PLC0415
+            from homeassistant.components.recorder.statistics import (  # noqa: PLC0415
+                statistics_during_period,
+            )
+            from homeassistant.util import dt as dt_util  # noqa: PLC0415
+        except ImportError:
+            return
+        today = datetime.now().date().isoformat()
+        logs = {
+            "import_cost_log": self._grid_counter_id(GRID_IMPORT_TOTAL_SUFFIX, FOXESS_GRID_IMPORT_TOTAL),
+            "export_income_log": self._grid_counter_id(GRID_EXPORT_TOTAL_SUFFIX, FOXESS_GRID_EXPORT_TOTAL),
+            "solar_energy_log": self._grid_counter_id(SOLAR_TOTAL_SUFFIX, FOXESS_SOLAR_TOTAL),
+        }
+        # Solar production has no log before v1.35.0: add an entry for every
+        # past day the grid logs cover.
+        slog: list[dict] = self._stored.setdefault("solar_energy_log", [])
+        have = {e.get("date") for e in slog}
+        solar_new = [{"date": d} for d in sorted(
+            {e.get("date") for e in self._stored.get("import_cost_log", [])} - have)
+            if d and d < today]
+        wanted = {key: [e for e in self._stored.get(key, [])
+                        if ("kwh" not in e or e.get("kwh_partial"))
+                        and e.get("date", today) < today]
+                  for key in logs}
+        wanted["solar_energy_log"] += solar_new
+        dates = [e["date"] for entries in wanted.values() for e in entries]
+        stat_ids = {sid for key, sid in logs.items() if sid and wanted[key]}
+        if not dates or not stat_ids:
+            return
+        try:
+            instance = get_instance(self.hass)
+            await instance.async_db_ready
+            first = date.fromisoformat(min(dates))
+            start = dt_util.start_of_local_day(first)
+            end = dt_util.start_of_local_day(datetime.now().date())
+            stats = await instance.async_add_executor_job(
+                statistics_during_period, self.hass, start, end, stat_ids, "day", None, {"change"},
+            )
+        except Exception as err:  # noqa: BLE001 — never break start-up over history
+            _LOGGER.debug("Grid kWh backfill skipped: %s", err)
+            return
+        filled = 0
+        for key, sid in logs.items():
+            per_day: dict[str, float] = {}
+            for row in (stats or {}).get(sid, []):
+                change = row.get("change")
+                if change is None:
+                    continue
+                start_v = row.get("start")
+                start_dt = (datetime.fromtimestamp(start_v, timezone.utc)
+                            if isinstance(start_v, (int, float)) else start_v)
+                per_day[dt_util.as_local(start_dt).date().isoformat()] = float(change)
+            for e in wanted[key]:
+                if e["date"] in per_day and per_day[e["date"]] >= 0:
+                    e["kwh"] = round(per_day[e["date"]], 4)
+                    e.pop("kwh_partial", None)
+                    filled += 1
+        slog.extend(e for e in solar_new if "kwh" in e)
+        slog.sort(key=lambda e: e.get("date", ""))
+        if filled:
+            await self._store.async_save(self._stored)
+        _LOGGER.info("Grid kWh backfill: %d daily entries filled from statistics", filled)
+
     def get_solar_accuracy_factor(self) -> float:
         """Return the rolling median of actual/forecast ratio (clamped 0.3–1.5)."""
         samples = self._stored.get("solar_accuracy_samples", [])
@@ -1201,6 +1410,9 @@ class BatteryArbitrageCoordinator(DataUpdateCoordinator):
         self._enabled = self._stored.get("enabled", False)
         self._restore_short_term_solar(datetime.now(timezone.utc))
         self._restore_solar_forecast(datetime.now(timezone.utc))
+        if self.hass is not None:
+            self.hass.async_create_background_task(
+                self.async_backfill_grid_kwh(), "solar_ai_grid_kwh_backfill")
         # v0.49.1 — restore the last good feed-in tariff so the export price is
         # correct immediately after a restart, instead of sitting at 0 until the
         # next successful daily tariff fetch.
@@ -3295,6 +3507,7 @@ class BatteryArbitrageCoordinator(DataUpdateCoordinator):
             house_load_hourly=self.get_house_load_profile(),
             ev_max_kw=float(self._stored.get("ev_max_kw", 0.0)),
             action_log=self.get_action_log(20),
+            period_summary=self.get_period_summary(),
             action_log_count=len(self._stored.get("action_log", [])),
             solar_floor_log=self.get_solar_floor_log(20),
             solar_floor_log_count=len(self._stored.get("solar_floor_log", [])),
@@ -5285,6 +5498,128 @@ class BatteryArbitrageCoordinator(DataUpdateCoordinator):
             return None
         return round(eff, 4)
 
+    def _grid_counter_id(self, suffix: str, fallback: str) -> str | None:
+        """Entity id of a FoxESS lifetime grid counter, found by unique-id suffix."""
+        cached = self._grid_counter_ids.get(suffix)
+        if cached:
+            return cached
+        from .discovery import _by_uid_suffix  # noqa: PLC0415
+        found = _by_uid_suffix(self.hass, suffix)
+        if not found and self.hass.states.get(fallback) is not None:
+            found = fallback
+        if found:
+            self._grid_counter_ids[suffix] = found
+        return found
+
+    def _counter_delta(self, key: str, entity_id: str | None, now_ts: float) -> float | None:
+        """kWh a lifetime counter moved since the previous tick.
+
+        None when the counter does not exist, so the caller can fall back. The
+        last reading is kept with the stored data, so a restart shorter than
+        an hour is bridged. A step backwards (counter reset), a jump over 50
+        kWh or a gap over an hour counts as 0.
+        """
+        if not entity_id or self.hass.states.get(entity_id) is None:
+            return None
+        value = self._get_float_state(entity_id)
+        if value is None:
+            return 0.0
+        last_all: dict = self._stored.setdefault("energy_counter_last", {})
+        last = last_all.get(key)
+        last_all[key] = {"v": value, "t": now_ts}
+        if not last:
+            return 0.0
+        step = value - float(last.get("v", value))
+        gap = now_ts - float(last.get("t", now_ts))
+        if step < 0 or step > COUNTER_MAX_STEP_KWH or gap > COUNTER_MAX_GAP_S:
+            return 0.0
+        return step
+
+    @staticmethod
+    def _add_daily(log: list[dict], today: str, dkk: float, kwh: float) -> None:
+        if not log or log[-1].get("date") != today:
+            log.append({"date": today, "dkk": 0.0, "kwh": 0.0})
+            if len(log) > 400:          # ~13 months of daily history
+                del log[: len(log) - 400]
+        entry = log[-1]
+        if "kwh" not in entry:
+            # Started before kWh were kept (the upgrade day): its kWh cover
+            # only part of the day until the backfill replaces them.
+            entry["kwh_partial"] = True
+        entry["dkk"] = round(entry.get("dkk", 0.0) + dkk, 4)
+        entry["kwh"] = round(entry.get("kwh", 0.0) + kwh, 4)
+
+    def _accumulate_grid_energy(
+        self, today: str, interval_h: float, grid_import_kw: float,
+        buy_price_now: float, export_price: float,
+    ) -> None:
+        """v1.35.0 — grid import and export per day, in kWh and money.
+
+        kWh come from the inverter's lifetime grid counters, moved since the
+        previous tick, priced at this tick's buy or export price. Integrating
+        the power readings overstated the energy; the counters are what the
+        meter-side inverter recorded. Without the counters the power readings
+        are used as before. Also adds the battery counters to an open export
+        or grid-charge session.
+        """
+        from .const import CONF_FOXESS_GRID_EXPORT_ENTITY, FOXESS_FEED_IN  # noqa: PLC0415
+        now_ts = datetime.now(timezone.utc).timestamp()
+        imp_kwh = self._counter_delta(
+            "grid_import", self._grid_counter_id(GRID_IMPORT_TOTAL_SUFFIX, FOXESS_GRID_IMPORT_TOTAL), now_ts)
+        exp_kwh = self._counter_delta(
+            "grid_export", self._grid_counter_id(GRID_EXPORT_TOTAL_SUFFIX, FOXESS_GRID_EXPORT_TOTAL), now_ts)
+        if imp_kwh is None:
+            imp_kwh = max(0.0, grid_import_kw or 0.0) * interval_h
+        if exp_kwh is None:
+            feed_in_kw = self._get_float_state(
+                self.config.get(CONF_FOXESS_GRID_EXPORT_ENTITY, FOXESS_FEED_IN), 0.0,
+            ) or 0.0
+            exp_kwh = max(0.0, feed_in_kw) * interval_h
+
+        if exp_kwh > 0:
+            inc = exp_kwh * export_price if export_price > 0 else 0.0
+            self._stored["export_income_total"] = round(
+                self._stored.get("export_income_total", 0.0) + inc, 4)
+            self._add_daily(self._stored.setdefault("export_income_log", []), today, inc, exp_kwh)
+        if imp_kwh > 0:
+            cost = imp_kwh * buy_price_now if buy_price_now > 0 else 0.0
+            self._stored["import_cost_total"] = round(
+                self._stored.get("import_cost_total", 0.0) + cost, 4)
+            self._add_daily(self._stored.setdefault("import_cost_log", []), today, cost, imp_kwh)
+
+        # Solar production per day, for the period report.
+        solar_kwh = self._counter_delta(
+            "solar", self._grid_counter_id(SOLAR_TOTAL_SUFFIX, FOXESS_SOLAR_TOTAL), now_ts)
+        if solar_kwh:
+            slog: list[dict] = self._stored.setdefault("solar_energy_log", [])
+            since = self._stored.setdefault("solar_energy_log_since", today)
+            if not slog or slog[-1].get("date") != today:
+                entry = {"date": today, "kwh": 0.0}
+                if today == since:
+                    # The first day counts only from the upgrade on.
+                    entry["kwh_partial"] = True
+                slog.append(entry)
+                if len(slog) > 400:
+                    del slog[: len(slog) - 400]
+            slog[-1]["kwh"] = round(slog[-1]["kwh"] + solar_kwh, 4)
+
+        # Battery counters for the open export / grid-charge session.
+        chg = self._counter_delta(
+            "battery_charge",
+            self.config.get(CONF_BATTERY_CHARGE_TOTAL_ENTITY, FOXESS_BATTERY_CHARGE_TOTAL), now_ts)
+        dis = self._counter_delta(
+            "battery_discharge",
+            self.config.get(CONF_BATTERY_DISCHARGE_TOTAL_ENTITY, FOXESS_BATTERY_DISCHARGE_TOTAL), now_ts)
+        session = self._open_action
+        if session is None or chg is None or dis is None:
+            return
+        if session["type"] == "charge":
+            kwh, price = chg, buy_price_now
+        else:
+            kwh, price = dis, export_price
+        session["kwh_counted"] = round(session.get("kwh_counted", 0.0) + kwh, 4)
+        session["dkk_counted"] = round(session.get("dkk_counted", 0.0) + kwh * price, 4)
+
     def _accumulate_ev_grid_cost(
         self, ev_power_kw: float, grid_import_kw: float, buy_price: float, interval_h: float,
     ) -> None:
@@ -5351,41 +5686,9 @@ class BatteryArbitrageCoordinator(DataUpdateCoordinator):
 
         entry = log[-1]
 
-        # v0.42.0 — cumulative income from ALL exported energy (solar excess +
-        # battery-to-grid arbitrage), independent of mode. `feed_in` is the live
-        # grid-export power; income ≈ feed_in × interval × net export price.
-        # Kept as a running total (for the TOTAL_INCREASING sensor / HA
-        # statistics / Energy dashboard) plus a daily log (for period totals).
-        from .const import CONF_FOXESS_GRID_EXPORT_ENTITY, FOXESS_FEED_IN  # noqa: PLC0415
-        feed_in_kw = self._get_float_state(
-            self.config.get(CONF_FOXESS_GRID_EXPORT_ENTITY, FOXESS_FEED_IN), 0.0,
-        ) or 0.0
-        if feed_in_kw > 0 and export_price > 0:
-            inc = feed_in_kw * interval_h * export_price
-            self._stored["export_income_total"] = round(
-                self._stored.get("export_income_total", 0.0) + inc, 4,
-            )
-            ilog: list[dict] = self._stored.setdefault("export_income_log", [])
-            if not ilog or ilog[-1]["date"] != today:
-                ilog.append({"date": today, "dkk": 0.0})
-                if len(ilog) > 400:        # ~13 months of daily history
-                    del ilog[: len(ilog) - 400]
-            ilog[-1]["dkk"] = round(ilog[-1]["dkk"] + inc, 4)
-
-        # v0.48.0 — cumulative cost of ALL grid import (house load + battery
-        # grid-charging), for the net grid-balance figure. cost ≈ grid_import_kw
-        # × interval × full buy price. Mirrors export_income; capped daily log.
-        if grid_import_kw > 0 and buy_price_now > 0:
-            cost = grid_import_kw * interval_h * buy_price_now
-            self._stored["import_cost_total"] = round(
-                self._stored.get("import_cost_total", 0.0) + cost, 4,
-            )
-            clog: list[dict] = self._stored.setdefault("import_cost_log", [])
-            if not clog or clog[-1]["date"] != today:
-                clog.append({"date": today, "dkk": 0.0})
-                if len(clog) > 400:
-                    del clog[: len(clog) - 400]
-            clog[-1]["dkk"] = round(clog[-1]["dkk"] + cost, 4)
+        # v1.35.0 — grid import cost and export income, with the kWh, from the
+        # inverter's lifetime grid counters (see _accumulate_grid_energy).
+        self._accumulate_grid_energy(today, interval_h, grid_import_kw, buy_price_now, export_price)
 
         # v0.67.0 — baseline "no solar / no battery" house cost: what running the
         # house from the grid would have cost this tick (full house consumption ×
@@ -5966,10 +6269,18 @@ class BatteryArbitrageCoordinator(DataUpdateCoordinator):
         except Exception:
             duration_min = 0
 
-        # kWh ≈ |ΔSoC| / 100 × capacity
-        soc_delta = abs(soc_end - soc_start)
-        kwh = round(soc_delta / 100.0 * capacity_kwh, 2)
-        dkk = round(kwh * price, 2)
+        # v1.35.0 — kWh from the battery's lifetime counters over the session,
+        # priced tick by tick. Sessions opened before the counters were read
+        # fall back to |ΔSoC| / 100 × capacity at the opening price.
+        if "kwh_counted" in self._open_action:
+            kwh = round(self._open_action["kwh_counted"], 2)
+            dkk = round(self._open_action.get("dkk_counted", 0.0), 2)
+            if kwh > 0:
+                price = round(dkk / kwh, 4)
+        else:
+            soc_delta = abs(soc_end - soc_start)
+            kwh = round(soc_delta / 100.0 * capacity_kwh, 2)
+            dkk = round(kwh * price, 2)
 
         entry: dict = {
             "type": action_type,

@@ -545,6 +545,18 @@ def _register_services(hass: HomeAssistant) -> None:
         if coordinator:
             await coordinator.toggle_blocked_sell_hour(int(call.data.get("hour", -1)))
 
+    async def handle_set_report_period(call: ServiceCall) -> None:
+        """v1.35.0 — set the report period from a preset (Logs page buttons)."""
+        from homeassistant.exceptions import ServiceValidationError  # noqa: PLC0415
+        from .const import REPORT_PERIOD_PRESETS  # noqa: PLC0415
+        preset = str(call.data.get("preset", ""))
+        if preset not in REPORT_PERIOD_PRESETS:
+            raise ServiceValidationError(
+                f"Unknown period '{preset}'. Use one of: {', '.join(REPORT_PERIOD_PRESETS)}")
+        coordinator = _get_coordinator(call)
+        if coordinator:
+            await coordinator.async_set_report_period(preset)
+
     async def handle_add_schedule_slot(call: ServiceCall) -> None:
         """v0.38.0 — Allocate the next free EV-schedule slot in coordinator
         storage and seed it with defaults. No HA `schedule.*` helper is
@@ -607,6 +619,7 @@ def _register_services(hass: HomeAssistant) -> None:
     hass.services.async_register(DOMAIN, "restore_normal", handle_restore_normal)
     hass.services.async_register(DOMAIN, "reset_learning", handle_reset_learning)
     hass.services.async_register(DOMAIN, "toggle_blocked_sell_hour", handle_toggle_blocked_sell_hour)
+    hass.services.async_register(DOMAIN, "set_report_period", handle_set_report_period)
     hass.services.async_register(DOMAIN, "add_schedule_slot", handle_add_schedule_slot)
     hass.services.async_register(DOMAIN, "remove_schedule_slot", handle_remove_schedule_slot)
     hass.services.async_register(DOMAIN, "toggle_schedule_day", handle_toggle_schedule_day)

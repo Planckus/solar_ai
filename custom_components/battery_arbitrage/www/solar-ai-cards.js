@@ -1446,6 +1446,350 @@
     console.error('Solar AI: failed to register <solar-ai-price-card>', err);
   }
 
+  // ----------------------------------------------------------- period card
+  //
+  // v1.35.0 — what was bought and sold in a chosen period: grid import and
+  // export with the net total, the battery trades Solar AI made, and the
+  // trades themselves. Preset buttons set the from/to dates through the
+  // battery_arbitrage.set_report_period service; the dates open their own
+  // date pickers.
+
+  const PERIOD_L10N = {
+    en: {
+      presets: { today: 'Today', this_week: 'This week', this_month: 'This month', last_month: 'Last month', this_year: 'This year' },
+      from: 'From', to: 'To', grid: 'Grid', bought: 'Bought', sold: 'Sold', net: 'Net',
+      avg: 'avg.', battery: 'Battery trades', charges: 'Grid charges', sales: 'Battery sales',
+      trades: 'Trades', date: 'Date', type: 'Type', price: 'Price', amount: 'Amount',
+      charge: 'Charge', sale: 'Sale', none: 'No trades in this period.',
+      show_all: (n) => `Show all ${n}`, show_less: 'Show fewer',
+      newest: (n, total) => `The newest ${n} of ${total} trades are listed.`,
+      missing_kwh: (n) => `kWh are missing for ${n} day(s) recorded before they were kept; the amounts include them.`,
+      net_hint: 'Sold minus bought.',
+      solar: 'Solar', produced: 'Produced', saving: 'Saved',
+      saving_hint: 'Solar and battery: what the house would have cost from the grid, minus bought, plus sold.',
+      missing_solar: (n) => `Solar kWh are missing for ${n} day(s).`,
+    },
+    da: {
+      presets: { today: 'I dag', this_week: 'Denne uge', this_month: 'Denne måned', last_month: 'Sidste måned', this_year: 'I år' },
+      from: 'Fra', to: 'Til', grid: 'Elnet', bought: 'Købt', sold: 'Solgt', net: 'Netto',
+      avg: 'gns.', battery: 'Batterihandel', charges: 'Netopladninger', sales: 'Batterisalg',
+      trades: 'Handler', date: 'Dato', type: 'Type', price: 'Pris', amount: 'Beløb',
+      charge: 'Opladning', sale: 'Salg', none: 'Ingen handler i perioden.',
+      show_all: (n) => `Vis alle ${n}`, show_less: 'Vis færre',
+      newest: (n, total) => `De nyeste ${n} af ${total} handler vises.`,
+      missing_kwh: (n) => `kWh mangler for ${n} dag(e) registreret før de blev gemt; beløbene er med.`,
+      net_hint: 'Solgt minus købt.',
+      solar: 'Sol', produced: 'Produceret', saving: 'Sparet',
+      saving_hint: 'Sol og batteri: hvad huset ville have kostet fra nettet, minus købt, plus solgt.',
+      missing_solar: (n) => `Sol-kWh mangler for ${n} dag(e).`,
+    },
+  };
+  function plt(hass, key, ...args) {
+    const lang = hass && hass.language ? hass.language.slice(0, 2) : 'en';
+    const table = PERIOD_L10N[lang] || PERIOD_L10N.en;
+    const entry = key in table ? table[key] : PERIOD_L10N.en[key];
+    return typeof entry === 'function' ? entry(...args) : entry;
+  }
+
+  const PERIOD_PRESETS = ['today', 'this_week', 'this_month', 'last_month', 'this_year'];
+
+  // Same rules as the coordinator's report_period_for().
+  function presetRange(preset, today) {
+    const d = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+    const iso = (x) => `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
+    if (preset === 'today') return [iso(d), iso(d)];
+    if (preset === 'this_week') {
+      const monday = new Date(d); monday.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+      return [iso(monday), iso(d)];
+    }
+    if (preset === 'this_month') return [iso(new Date(d.getFullYear(), d.getMonth(), 1)), iso(d)];
+    if (preset === 'last_month') {
+      return [iso(new Date(d.getFullYear(), d.getMonth() - 1, 1)), iso(new Date(d.getFullYear(), d.getMonth(), 0))];
+    }
+    if (preset === 'this_year') return [iso(new Date(d.getFullYear(), 0, 1)), iso(d)];
+    return [null, null];
+  }
+
+  class SolarAiPeriodCard extends SolarAiBaseCard {
+    constructor() {
+      super();
+      this._showAll = false;
+    }
+
+    setConfig(config) {
+      super.setConfig(config);
+      if (!config.entity) throw new Error('entity is required');
+    }
+
+    _watchedEntities() {
+      const c = this._config;
+      return [c.entity, c.start_entity, c.end_entity].filter(Boolean);
+    }
+    getCardSize() { return 8; }
+
+    _redraw() {
+      try { this._render(); this._applyCardStyle(); } catch (err) {
+        console.error('Solar AI card render error (' + this.tagName + '):', err);
+      }
+    }
+
+    _render() {
+      const c = this._config;
+      const hass = this._hass;
+      if (!hass) return;
+      const a = (k, f) => attr(hass, c.entity, k, f);
+      const unit = currency(hass, c.entity) || 'DKK';
+      const money = (v) => (Number.isFinite(Number(v)) ? `${fmt(Number(v), 2)} ${unit}` : '–');
+      const kwh = (v) => (Number.isFinite(Number(v)) ? `${fmt(Number(v), 1)} kWh` : '–');
+      const perKwh = (v) => (v === null || v === undefined ? '' : `${plt(hass, 'avg')} ${fmt(Number(v), 2)} ${unit}/kWh`);
+      const dmy = (iso) => (iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : '–');
+
+      const start = a('start', '');
+      const end = a('end', '');
+      const today = new Date();
+      const presetBtns = PERIOD_PRESETS.map((p) => {
+        const [s, e] = presetRange(p, today);
+        const on = s === start && e === end;
+        return `<button class="sa-chip${on ? ' on' : ''}" data-preset="${p}">${escapeHtml(plt(hass, 'presets')[p])}</button>`;
+      }).join('');
+
+      const net = Number(a('net', state(hass, c.entity)));
+      const netColor = net >= 0 ? 'var(--success-color, #43a047)' : 'var(--error-color, #db4437)';
+      const bNet = Number(a('battery_net', 0));
+      const bColor = bNet >= 0 ? 'var(--success-color, #43a047)' : 'var(--error-color, #db4437)';
+      const missing = Number(a('days_without_kwh', 0));
+      const noKwh = missing > 0 && missing >= Number(a('days', 0));
+      const gridKwh = (v) => (noKwh ? '– kWh' : kwh(v));
+      const solarMissing = Number(a('solar_days_without_kwh', 0));
+      const savingV = Number(a('saving', NaN));
+      const savingColor = Number.isFinite(savingV) && savingV >= 0 ? 'var(--success-color, #43a047)' : '';
+
+      const tile = (label, value, sub, color) => `
+        <div class="tile sa-ptile">
+          <div class="sa-pl">${escapeHtml(label)}</div>
+          <div class="sa-pv"${color ? ` style="color:${color};"` : ''}>${value}</div>
+          <div class="sa-ps muted">${sub}</div>
+        </div>`;
+
+      const trades = a('trades', []) || [];
+      const count = Number(a('trades_count', trades.length));
+      const rows = (this._showAll ? trades : trades.slice(0, 15)).map((t) => {
+        const isCharge = t.type === 'charge';
+        const ts = String(t.start_ts || '');
+        return `<tr>
+          <td>${escapeHtml(dmy(ts.slice(0, 10)))} ${escapeHtml(ts.slice(11, 16))}–${escapeHtml(String(t.end_ts || '').slice(11, 16))}</td>
+          <td><span class="sa-dot ${isCharge ? 'buy' : 'sell'}"></span>${escapeHtml(plt(hass, isCharge ? 'charge' : 'sale'))}</td>
+          <td class="r">${fmt(Number(t.kwh), 2)}</td>
+          <td class="r">${fmt(Number(t.price), 2)}</td>
+          <td class="r">${isCharge ? '−' : '+'}${fmt(Number(t.dkk), 2)}</td>
+        </tr>`;
+      }).join('');
+      const toggle = trades.length > 15
+        ? `<button class="sa-more" data-more="1">${escapeHtml(this._showAll ? plt(hass, 'show_less') : plt(hass, 'show_all', trades.length))}</button>` : '';
+      const capped = count > trades.length ? `<div class="sa-note muted">${escapeHtml(plt(hass, 'newest', trades.length, count))}</div>` : '';
+      const table = trades.length ? `
+        <div class="sa-twrap"><table class="sa-trades">
+          <thead><tr><th>${escapeHtml(plt(hass, 'date'))}</th><th>${escapeHtml(plt(hass, 'type'))}</th>
+            <th class="r">kWh</th><th class="r">${escapeHtml(plt(hass, 'price'))}</th><th class="r">${escapeHtml(unit)}</th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table></div>${toggle}${capped}` : `<div class="muted sa-note">${escapeHtml(plt(hass, 'none'))}</div>`;
+
+      this._root.innerHTML = `
+        <style>${BASE_CSS}${PERIOD_CSS}</style>
+        <ha-card>
+        <div class="sa-inner">
+          ${c.title ? `<div class="sa-ptitle">${c.icon ? `<ha-icon icon="${escapeHtml(c.icon)}" style="color:${NAMED_COLORS[c.icon_color] || c.icon_color || 'var(--primary-text-color)'};"></ha-icon>` : ''}${escapeHtml(c.title)}</div>` : ''}
+          <div class="sa-chips">${presetBtns}</div>
+          <div class="sa-dates">
+            <button class="sa-date" data-entity="${escapeHtml(c.start_entity || '')}">${escapeHtml(plt(hass, 'from'))} <b>${escapeHtml(dmy(start))}</b></button>
+            <button class="sa-date" data-entity="${escapeHtml(c.end_entity || '')}">${escapeHtml(plt(hass, 'to'))} <b>${escapeHtml(dmy(end))}</b></button>
+          </div>
+
+          <div class="sa-sec">${escapeHtml(plt(hass, 'grid'))}</div>
+          <div class="sa-ptiles">
+            ${tile(plt(hass, 'bought'), money(a('import_cost')), `${gridKwh(a('import_kwh'))}<br>${perKwh(a('import_avg_price'))}`)}
+            ${tile(plt(hass, 'sold'), money(a('export_income')), `${gridKwh(a('export_kwh'))}<br>${perKwh(a('export_avg_price'))}`)}
+            ${tile(plt(hass, 'net'), money(net), escapeHtml(plt(hass, 'net_hint')), netColor)}
+          </div>
+          ${missing > 0 ? `<div class="sa-note muted">${escapeHtml(plt(hass, 'missing_kwh', missing))}</div>` : ''}
+
+          <div class="sa-sec">${escapeHtml(plt(hass, 'solar'))}</div>
+          <div class="sa-ptiles two">
+            ${tile(plt(hass, 'produced'), solarMissing >= Number(a('days', 0)) && solarMissing > 0 ? '– kWh' : kwh(a('solar_kwh')), '')}
+            ${tile(plt(hass, 'saving'), money(a('saving')), escapeHtml(plt(hass, 'saving_hint')), savingColor)}
+          </div>
+          ${solarMissing > 0 ? `<div class="sa-note muted">${escapeHtml(plt(hass, 'missing_solar', solarMissing))}</div>` : ''}
+
+          <div class="sa-sec">${escapeHtml(plt(hass, 'battery'))}</div>
+          <div class="sa-ptiles">
+            ${tile(plt(hass, 'charges'), money(a('battery_charge_cost')), `${a('battery_charges', 0)} × · ${kwh(a('battery_charge_kwh'))}`)}
+            ${tile(plt(hass, 'sales'), money(a('battery_sale_income')), `${a('battery_sales', 0)} × · ${kwh(a('battery_sale_kwh'))}`)}
+            ${tile(plt(hass, 'net'), money(bNet), escapeHtml(plt(hass, 'net_hint')), bColor)}
+          </div>
+
+          <div class="sa-sec">${escapeHtml(plt(hass, 'trades'))}</div>
+          ${table}
+        </div>
+        </ha-card>
+      `;
+
+      this._root.querySelectorAll('.sa-chip').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          callService(hass, c.service_domain || 'battery_arbitrage', 'set_report_period', { preset: btn.dataset.preset });
+        });
+      });
+      this._root.querySelectorAll('.sa-date').forEach((btn) => {
+        btn.addEventListener('click', () => { if (btn.dataset.entity) moreInfo(this, btn.dataset.entity); });
+      });
+      const more = this._root.querySelector('.sa-more');
+      if (more) more.addEventListener('click', () => { this._showAll = !this._showAll; this._redraw(); });
+    }
+  }
+
+  const PERIOD_CSS = `
+    .sa-ptitle { font-size: 17px; font-weight: 500; display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+    .sa-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+    button.sa-chip, button.sa-date, button.sa-more {
+      all: unset; cursor: pointer; box-sizing: border-box; font-size: 14px;
+      padding: 5px 12px; border-radius: 999px; border: 1px solid var(--divider-color);
+      color: var(--primary-text-color);
+    }
+    button.sa-chip.on { background: var(--primary-color); border-color: var(--primary-color); color: var(--text-primary-color, #fff); }
+    .sa-dates { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 4px; }
+    button.sa-date { color: var(--secondary-text-color); }
+    button.sa-date b { color: var(--primary-text-color); font-weight: 500; }
+    .sa-sec { font-size: 15px; font-weight: 500; margin: 14px 0 6px; }
+    .sa-ptiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+    .sa-ptiles.two { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); }
+    .sa-ptile { text-align: left; padding: 10px; min-width: 0; }
+    .sa-pl { font-size: 13px; color: var(--secondary-text-color); }
+    .sa-pv { font-size: 20px; font-weight: 600; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .sa-ps { font-size: 12px; margin-top: 2px; line-height: 1.4; }
+    .sa-note { font-size: 13px; margin-top: 6px; }
+    .sa-twrap { overflow-x: auto; }
+    table.sa-trades { width: 100%; border-collapse: collapse; font-size: 14px; }
+    .sa-trades th { text-align: left; font-weight: 500; color: var(--secondary-text-color); padding: 4px 6px; border-bottom: 1px solid var(--divider-color); white-space: nowrap; }
+    .sa-trades td { padding: 5px 6px; border-bottom: 1px solid var(--divider-color); white-space: nowrap; }
+    .sa-trades .r { text-align: right; font-variant-numeric: tabular-nums; }
+    .sa-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
+    .sa-dot.buy { background: var(--info-color, #039be5); }
+    .sa-dot.sell { background: var(--accent-color, #ff9800); }
+    button.sa-more { margin-top: 8px; font-size: 13px; }
+    @media (max-width: 480px) {
+      .sa-ptile { padding: 8px 6px; }
+      .sa-pv { font-size: 16px; }
+      .sa-trades { font-size: 13px; }
+      .sa-trades th, .sa-trades td { padding: 4px 3px; }
+    }
+  `;
+
+  try {
+    customElements.define('solar-ai-period-card', SolarAiPeriodCard);
+    console.info('Solar AI: registered <solar-ai-period-card>');
+  } catch (err) {
+    console.error('Solar AI: failed to register <solar-ai-period-card>', err);
+  }
+
+  // -------------------------------------------------------------- log card
+  //
+  // v1.35.0 — a list attribute shown as a table in the same style as the
+  // period card's trade list. Columns come from the config:
+  //   columns: [{ field, label, format, decimals, unit }]
+  // format: datetime | time | minutes | number (default: text).
+
+  const LOG_L10N = {
+    en: { show_all: (n) => `Show all ${n}`, show_less: 'Show fewer', shown: (n, total) => `The newest ${n} of ${total} are listed.` },
+    da: { show_all: (n) => `Vis alle ${n}`, show_less: 'Vis færre', shown: (n, total) => `De nyeste ${n} af ${total} vises.` },
+  };
+  function lgt(hass, key, ...args) {
+    const lang = hass && hass.language ? hass.language.slice(0, 2) : 'en';
+    const table = LOG_L10N[lang] || LOG_L10N.en;
+    const entry = key in table ? table[key] : LOG_L10N.en[key];
+    return typeof entry === 'function' ? entry(...args) : entry;
+  }
+
+  function logCell(value, col) {
+    if (value === undefined || value === null || value === '') return '–';
+    const pad = (n) => String(n).padStart(2, '0');
+    if (col.format === 'datetime' || col.format === 'time') {
+      const d = new Date(value);
+      if (isNaN(d.getTime())) return escapeHtml(String(value));
+      const time = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+      return col.format === 'time' ? time
+        : `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} ${time}`;
+    }
+    if (col.format === 'minutes') return `${fmt(Number(value), 0)} min`;
+    if (col.format === 'number') {
+      const n = Number(value);
+      return Number.isFinite(n) ? fmt(n, col.decimals === undefined ? 2 : col.decimals) + (col.unit ? ` ${escapeHtml(col.unit)}` : '') : '–';
+    }
+    return escapeHtml(String(value));
+  }
+
+  class SolarAiLogCard extends SolarAiBaseCard {
+    constructor() {
+      super();
+      this._showAll = false;
+    }
+
+    setConfig(config) {
+      super.setConfig(config);
+      if (!config.entity || !Array.isArray(config.columns)) throw new Error('entity and columns are required');
+    }
+
+    _watchedEntities() { return [this._config.entity]; }
+    getCardSize() { return 6; }
+
+    _redraw() {
+      try { this._render(); this._applyCardStyle(); } catch (err) {
+        console.error('Solar AI card render error (' + this.tagName + '):', err);
+      }
+    }
+
+    _render() {
+      const c = this._config;
+      const hass = this._hass;
+      if (!hass) return;
+      const items = attr(hass, c.entity, c.attribute || 'events', []) || [];
+      const total = parseInt(state(hass, c.entity), 10);
+      const limit = c.rows || 10;
+      const shown = this._showAll ? items : items.slice(0, limit);
+      const num = (col) => col.format === 'number' || col.format === 'minutes';
+
+      const head = c.columns.map((col) => `<th${num(col) ? ' class="r"' : ''}>${escapeHtml(col.label || col.field)}</th>`).join('');
+      const rows = shown.map((it) => `<tr>${c.columns.map((col) =>
+        `<td${num(col) ? ' class="r"' : ''}>${logCell(it[col.field], col)}</td>`).join('')}</tr>`).join('');
+      const toggle = items.length > limit
+        ? `<button class="sa-more">${escapeHtml(this._showAll ? lgt(hass, 'show_less') : lgt(hass, 'show_all', items.length))}</button>` : '';
+      const capped = Number.isFinite(total) && total > items.length
+        ? `<div class="sa-note muted">${escapeHtml(lgt(hass, 'shown', items.length, total))}</div>` : '';
+      const body = items.length ? `
+          <div class="sa-twrap"><table class="sa-trades">
+            <thead><tr>${head}</tr></thead><tbody>${rows}</tbody>
+          </table></div>${toggle}${capped}`
+        : `<div class="sa-note muted">${escapeHtml(c.empty || '')}</div>`;
+
+      this._root.innerHTML = `
+        <style>${BASE_CSS}${PERIOD_CSS}</style>
+        <ha-card>
+        <div class="sa-inner">
+          ${c.title ? `<div class="sa-ptitle">${c.icon ? `<ha-icon icon="${escapeHtml(c.icon)}" style="color:${NAMED_COLORS[c.icon_color] || c.icon_color || 'var(--primary-text-color)'};"></ha-icon>` : ''}${escapeHtml(c.title)}</div>` : ''}
+          ${body}
+          ${c.note && items.length ? `<div class="sa-note muted">${escapeHtml(c.note)}</div>` : ''}
+        </div>
+        </ha-card>
+      `;
+      const more = this._root.querySelector('.sa-more');
+      if (more) more.addEventListener('click', () => { this._showAll = !this._showAll; this._redraw(); });
+    }
+  }
+  try {
+    customElements.define('solar-ai-log-card', SolarAiLogCard);
+    console.info('Solar AI: registered <solar-ai-log-card>');
+  } catch (err) {
+    console.error('Solar AI: failed to register <solar-ai-log-card>', err);
+  }
+
   // ---------------------------------------------------------- entities card
 
   const DOMAIN_ICONS = {
@@ -1878,6 +2222,8 @@
     { type: 'solar-ai-chart-card', name: 'Solar AI Chart', description: 'Self-contained price/solar/savings chart.' },
     { type: 'solar-ai-grid-card', name: 'Solar AI Hour Grid', description: '24-hour toggle/heatmap/timeline grid.' },
     { type: 'solar-ai-price-card', name: 'Solar AI Prices', description: 'Next 24 hours of buy and sell prices as bars, with plan marks.' },
+    { type: 'solar-ai-period-card', name: 'Solar AI Period', description: 'Bought, sold and battery trades for a chosen period.' },
+    { type: 'solar-ai-log-card', name: 'Solar AI Log', description: 'A logged list shown as a table.' },
     { type: 'solar-ai-view-card', name: 'Solar AI View Stack', description: 'Width-capped, centered stack of any cards.' },
     { type: 'solar-ai-nav-card', name: 'Solar AI Nav', description: 'Button row that navigates between views.' },
     { type: 'solar-ai-entities-card', name: 'Solar AI Entities', description: 'Entity list with colored icon badges.' },
