@@ -9,6 +9,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [1.33.0] — 2026-12-06
+
+### Added — the car's grid cost today
+
+A new sensor, *EV grid cost today* (*Elbil netomkostning i dag*), shows what the car's charging from the grid cost today. Every 5 minutes it adds the car's power, up to the grid import, times the buy price at that moment. Grid import is counted against the car first: the car is the large load, and when the battery runs the house, the grid is what feeds the car. Power the car gets from the battery or the sun is not counted. The kWh from the grid are in the `kwh_from_grid` attribute. The sensor resets at midnight.
+
+*Total savings today* is unchanged. Grid charging does not lower it, because it compares with buying everything from the grid, and the car's grid charging costs exactly that; the new sensor shows that cost on its own.
+
+---
+
 ## [1.32.5] — 2026-11-27
 
 ### Fixed — Vores Elnet and Elnet Midt tariffs were not loaded

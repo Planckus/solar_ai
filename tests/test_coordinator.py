@@ -1686,3 +1686,49 @@ class TestForecastSolarReader:
     async def test_empty_forecast_returns_empty(self):
         c = self._coord()
         assert await self._read(c, {"wh_hours": {}}) == {}
+
+
+class TestEvGridCost:
+    """v1.33.0 — the car's grid cost: car power up to the grid import, × buy price."""
+
+    H = 5 / 60  # one learning tick
+
+    def _coord(self):
+        c = object.__new__(BatteryArbitrageCoordinator)
+        c._stored = {}
+        return c
+
+    def test_car_on_grid_costs_its_power(self):
+        c = self._coord()
+        c._accumulate_ev_grid_cost(10.0, 10.5, 2.0, self.H)
+        s = c.get_ev_grid_cost_summary()
+        assert s["ev_grid_kwh_today"] == pytest.approx(10.0 * self.H, abs=0.01)
+        assert s["ev_grid_cost_today"] == pytest.approx(10.0 * self.H * 2.0, abs=0.01)
+
+    def test_only_the_grid_import_counts(self):
+        # car 3 kW, grid import 0.5 kW: sun or battery covers the rest
+        c = self._coord()
+        c._accumulate_ev_grid_cost(3.0, 0.5, 2.0, self.H)
+        assert c.get_ev_grid_cost_summary()["ev_grid_kwh_today"] == pytest.approx(0.5 * self.H, abs=0.01)
+
+    def test_no_import_or_no_car_costs_nothing(self):
+        c = self._coord()
+        c._accumulate_ev_grid_cost(10.0, 0.0, 2.0, self.H)   # car on sun/battery
+        c._accumulate_ev_grid_cost(0.0, 5.0, 2.0, self.H)    # house on grid, no car
+        assert c.get_ev_grid_cost_summary() == {"ev_grid_cost_today": 0.0, "ev_grid_kwh_today": 0.0}
+        assert c._stored.get("ev_grid_cost_log", []) == []
+
+    def test_ticks_add_up_within_the_day(self):
+        c = self._coord()
+        for _ in range(12):                                   # one hour at 6 kW, 1.5 per kWh
+            c._accumulate_ev_grid_cost(6.0, 7.0, 1.5, self.H)
+        s = c.get_ev_grid_cost_summary()
+        assert s["ev_grid_kwh_today"] == pytest.approx(6.0, abs=0.01)
+        assert s["ev_grid_cost_today"] == pytest.approx(9.0, abs=0.01)
+
+    def test_yesterday_is_not_today(self):
+        c = self._coord()
+        c._stored["ev_grid_cost_log"] = [{"date": "2000-01-01", "dkk": 50.0, "kwh": 20.0}]
+        assert c.get_ev_grid_cost_summary()["ev_grid_cost_today"] == 0.0
+        c._accumulate_ev_grid_cost(6.0, 7.0, 1.5, self.H)
+        assert len(c._stored["ev_grid_cost_log"]) == 2

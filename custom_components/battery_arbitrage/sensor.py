@@ -646,6 +646,18 @@ SENSORS: tuple[BatteryArbitrageSensorDescription, ...] = (
         currency_unit_template="{}",
         value_fn=lambda d: d.get("actual_savings_today", 0.0),
     ),
+    # v1.33.0 — what the car's grid charging cost today: kWh the car took from
+    # the grid (its power up to the grid import) × the buy price at the time.
+    BatteryArbitrageSensorDescription(
+        key="ev_grid_cost_today",
+        translation_key="ev_grid_cost_today",
+        icon="mdi:car-electric",
+        device_class=SensorDeviceClass.MONETARY,
+        state_class=SensorStateClass.TOTAL,
+        currency_unit_template="{}",
+        value_fn=lambda d: d.get("ev_grid_cost_today", 0.0),
+        attrs_fn=lambda d: {"kwh_from_grid": d.get("ev_grid_kwh_today", 0.0)},
+    ),
     BatteryArbitrageSensorDescription(
         key="total_savings_all",
         translation_key="total_savings_all",

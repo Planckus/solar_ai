@@ -301,6 +301,7 @@
       "import_cost": { "name": "Import cost" },
       "net_grid_balance": { "name": "Net grid balance" },
       "total_savings_today": { "name": "Total savings today" },
+      "ev_grid_cost_today": { "name": "EV grid cost today" },
       "total_savings_all": { "name": "Total savings (all-time)" },
       "total_savings_range": { "name": "Total savings in range" },
       "prediction_accuracy": { "name": "Prediction accuracy" },

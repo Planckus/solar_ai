@@ -3124,6 +3124,7 @@ class BatteryArbitrageCoordinator(DataUpdateCoordinator):
                 grid_import_kw=grid_import_kw,
                 buy_price_now=round(_buy_at(spot_ex_vat, now, current_local_hour), 4),
                 home_power_kw=max(0.0, home_power_w / 1000.0),
+                ev_power_kw=max(0.0, (ev_charge_power_w or 0) / 1000.0),
             )
         savings = self.get_savings_summary()
         actual_savings = self.get_actual_savings_summary()
@@ -3329,6 +3330,7 @@ class BatteryArbitrageCoordinator(DataUpdateCoordinator):
             **actual_savings,
             **self.get_export_income_summary(),
             **self.get_grid_balance_summary(),
+            **self.get_ev_grid_cost_summary(),
             **self.get_prediction_accuracy_summary(),
             **self.get_house_forecast_summary(),
         )
@@ -5265,6 +5267,40 @@ class BatteryArbitrageCoordinator(DataUpdateCoordinator):
             return None
         return round(eff, 4)
 
+    def _accumulate_ev_grid_cost(
+        self, ev_power_kw: float, grid_import_kw: float, buy_price: float, interval_h: float,
+    ) -> None:
+        """v1.33.0 — the car's grid cost: kWh the car took from the grid times
+        the buy price at the time, kept per day.
+
+        The car's grid share is its power up to the grid import: grid import
+        is counted against the car first, since the car is the large load and
+        when the battery runs the house, the grid is what feeds the car. Power
+        the car gets from the battery or the sun is not counted.
+        """
+        car_grid_kw = min(max(0.0, ev_power_kw or 0.0), max(0.0, grid_import_kw or 0.0))
+        if car_grid_kw <= 0 or buy_price <= 0:
+            return
+        kwh = car_grid_kw * interval_h
+        today = datetime.now().date().isoformat()
+        log: list[dict] = self._stored.setdefault("ev_grid_cost_log", [])
+        if not log or log[-1].get("date") != today:
+            log.append({"date": today, "dkk": 0.0, "kwh": 0.0})
+            if len(log) > 400:
+                del log[: len(log) - 400]
+        log[-1]["dkk"] = round(log[-1]["dkk"] + kwh * buy_price, 4)
+        log[-1]["kwh"] = round(log[-1]["kwh"] + kwh, 4)
+
+    def get_ev_grid_cost_summary(self) -> dict:
+        """v1.33.0 — today's car grid cost and kWh (0 when nothing logged today)."""
+        today = datetime.now().date().isoformat()
+        log: list[dict] = self._stored.get("ev_grid_cost_log", [])
+        entry = log[-1] if log and log[-1].get("date") == today else {}
+        return {
+            "ev_grid_cost_today": round(entry.get("dkk", 0.0), 2),
+            "ev_grid_kwh_today": round(entry.get("kwh", 0.0), 2),
+        }
+
     def _update_savings(
         self,
         mode: str,
@@ -5280,9 +5316,11 @@ class BatteryArbitrageCoordinator(DataUpdateCoordinator):
         grid_import_kw: float = 0.0,
         buy_price_now: float = 0.0,
         home_power_kw: float = 0.0,
+        ev_power_kw: float = 0.0,
     ) -> None:
         """Accumulate actual and missed DKK savings into today's daily log entry."""
         interval_h = LEARNING_TICK_INTERVAL_SECONDS / 3600  # 5/60 h
+        self._accumulate_ev_grid_cost(ev_power_kw, grid_import_kw, buy_price_now, interval_h)
 
         today = datetime.now().date().isoformat()
         log: list[dict] = self._stored.setdefault("savings_log", [])

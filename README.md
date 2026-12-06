@@ -393,6 +393,12 @@ For installs on a Raspberry Pi / SD card, also enable the [disk-space alarm](#di
 
 ## Recent releases
 
+### v1.33.0 — the car's grid cost today
+
+Per-version detail is in the [CHANGELOG](CHANGELOG.md).
+
+- **New sensor *EV grid cost today*:** what the car's charging from the grid cost today, with the kWh as an attribute. Charging from the battery or the sun is not counted.
+
 ### v1.32.5 — Vores Elnet and Elnet Midt tariffs are loaded again
 
 Per-version detail is in the [CHANGELOG](CHANGELOG.md).
@@ -1573,6 +1579,7 @@ See the [configuration reference](docs/CONFIGURATION.md) for the full reference.
 |---|---|
 | `sensor.*_faktisk_besparelse_i_dag/7_dage/30_dage` | Actual savings earned (DKK) |
 | `sensor.*_forpasset_besparelse_i_dag/7_dage/30_dage` | Missed savings while disabled (DKK) |
+| `sensor.*_elbil_netomkostning_i_dag` | What the car's charging from the grid cost today: the car's power up to the grid import, × the buy price at the time. Power from the battery or the sun is not counted. Attribute `kwh_from_grid`. Grid charging does not lower *Total savings today*, because it costs exactly what buying from the grid would; this sensor shows that cost separately. |
 
 ---
 
