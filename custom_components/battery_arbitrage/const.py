@@ -190,7 +190,16 @@ DEFAULT_EV_CHARGER_BACKEND = EV_BACKEND_OCPP
 CONF_CARD_STYLE = "card_style"
 CARD_STYLE_NATIVE = "native"
 CARD_STYLE_ROUNDED = "rounded"
-CARD_STYLE_OPTIONS = [CARD_STYLE_NATIVE, CARD_STYLE_ROUNDED]
+# v1.33.0 — built-in themes: each sets its own colours and shape for the
+# Solar AI cards, independent of the Home Assistant theme.
+CARD_STYLE_CONTROL_ROOM = "control_room"
+CARD_STYLE_DAYLIGHT = "daylight"
+CARD_STYLE_NORDIC = "nordic"
+CARD_STYLE_HIGH_CONTRAST = "high_contrast"
+CARD_STYLE_OPTIONS = [
+    CARD_STYLE_NATIVE, CARD_STYLE_ROUNDED, CARD_STYLE_CONTROL_ROOM,
+    CARD_STYLE_DAYLIGHT, CARD_STYLE_NORDIC, CARD_STYLE_HIGH_CONTRAST,
+]
 DEFAULT_CARD_STYLE = CARD_STYLE_NATIVE
 
 # FoxESS Modbus charger connection (only used when backend == foxess_modbus).

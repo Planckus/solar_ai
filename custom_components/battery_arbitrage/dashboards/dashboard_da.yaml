@@ -879,6 +879,14 @@ views:
       - entity: select.solar_ai_price_area
         name: Prisområde
     - type: custom:solar-ai-entities-card
+      title: Udseende
+      icon_color: purple
+      icon: mdi:palette-swatch-outline
+      show_header_toggle: false
+      entities:
+      - entity: select.solar_ai_kortstil
+        name: Kortstil (tema)
+    - type: custom:solar-ai-entities-card
       title: EV-lader
       icon_color: blue
       icon: mdi:ev-station

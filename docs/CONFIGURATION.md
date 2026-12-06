@@ -22,6 +22,7 @@ Every setup field, slider, and switch with its value range, effect, and when to 
   - [Master controls](#master-controls)
   - [Notification events](#notification-events)
   - [Notification devices](#notification-devices)
+- [Card style (theme)](#card-style-theme)
 - [Changing settings after install](#changing-settings-after-install)
 - [Storage layout](#storage-layout)
 
@@ -389,6 +390,23 @@ Six toggles. All default to off. Each controls whether the corresponding event f
 One toggle per registered HA Companion mobile device (auto-discovered from `notify.mobile_app_*` services). All default to off.
 
 These select which devices receive the notifications enabled above. If no device is toggled on, no notification is sent regardless of the event switches.
+
+---
+
+## Card style (theme)
+
+`select.*_card_style` (Danish installs: `select.*_kortstil`), on the dashboard's settings page under *Appearance*.
+
+| Option | Look |
+|---|---|
+| Native | Your Home Assistant theme's colours and card shape (default) |
+| Rounded | Home Assistant colours with a larger corner radius, a thin border and control-room accents |
+| Control room | Own colours: dark blue-grey cards, amber, blue and green accents |
+| Daylight | Own colours: white cards, dark text, blue, green and red accents |
+| Nordic | Own colours: dark slate cards, frost-blue accents, muted green, yellow and red |
+| High contrast | Own colours: black cards, white text, bright accents, strong borders |
+
+All Solar AI cards switch at once. Themes with their own colours do not change the page background between the cards, which follows the Home Assistant theme.
 
 ---
 

@@ -118,7 +118,8 @@
   }
 
   // -------------------------------------------------- card style (v1.14.0)
-  // "Native Solar AI" vs "Rounded theme", chosen via select.solar_ai_card_style
+  // "Native Solar AI", "Rounded theme" or (v1.33.0) a built-in theme with its
+  // own colours, chosen via select.solar_ai_card_style
   // (Indstillinger). The select entity_id is language-dependent (en/da), so we
   // probe both known ids. Colours keep coming from the active HA theme in both
   // styles; ROUNDED only changes radius/surface/accents. Applied centrally by
@@ -131,16 +132,89 @@
     return null;
   }
 
+  // v1.33.0 — built-in themes. Each sets the Home Assistant colour variables
+  // the cards draw with (so every element follows) plus radius and border.
+  // The page background between cards still follows the Home Assistant theme.
+  const SAI_THEMES = {
+    control_room: {
+      violet: 'oklch(0.75 0.12 300)', radius: '20px', radiusSm: '12px', border: '1px solid rgba(255,255,255,0.08)',
+      vars: {
+        '--ha-card-background': '#1b1f2a', '--card-background-color': '#1b1f2a',
+        '--secondary-background-color': '#252a37', '--primary-text-color': '#e8eaf0',
+        '--secondary-text-color': '#9aa3b5', '--disabled-text-color': '#5f6878',
+        '--divider-color': 'rgba(255,255,255,0.10)', '--primary-color': 'oklch(0.78 0.14 55)',
+        '--success-color': 'oklch(0.78 0.16 150)', '--warning-color': 'oklch(0.80 0.14 75)',
+        '--error-color': 'oklch(0.68 0.19 25)', '--info-color': 'oklch(0.78 0.12 220)',
+      },
+    },
+    daylight: {
+      violet: '#8250df', radius: '16px', radiusSm: '10px', border: '1px solid #d0d7de',
+      vars: {
+        '--ha-card-background': '#ffffff', '--card-background-color': '#ffffff',
+        '--secondary-background-color': '#f6f8fa', '--primary-text-color': '#1f2328',
+        '--secondary-text-color': '#57606a', '--disabled-text-color': '#8c959f',
+        '--divider-color': '#d0d7de', '--primary-color': '#0969da',
+        '--success-color': '#1a7f37', '--warning-color': '#9a6700',
+        '--error-color': '#cf222e', '--info-color': '#0969da',
+      },
+    },
+    nordic: {
+      violet: '#b48ead', radius: '14px', radiusSm: '8px', border: '1px solid rgba(236,239,244,0.10)',
+      vars: {
+        '--ha-card-background': '#2e3440', '--card-background-color': '#2e3440',
+        '--secondary-background-color': '#3b4252', '--primary-text-color': '#eceff4',
+        '--secondary-text-color': '#a5adbb', '--disabled-text-color': '#6b7385',
+        '--divider-color': 'rgba(236,239,244,0.12)', '--primary-color': '#88c0d0',
+        '--success-color': '#a3be8c', '--warning-color': '#ebcb8b',
+        '--error-color': '#bf616a', '--info-color': '#81a1c1',
+      },
+    },
+    high_contrast: {
+      violet: '#e040fb', radius: '8px', radiusSm: '4px', border: '2px solid #ffffff',
+      vars: {
+        '--ha-card-background': '#000000', '--card-background-color': '#000000',
+        '--secondary-background-color': '#1a1a1a', '--primary-text-color': '#ffffff',
+        '--secondary-text-color': '#d6d6d6', '--disabled-text-color': '#9e9e9e',
+        '--divider-color': 'rgba(255,255,255,0.45)', '--primary-color': '#ffd400',
+        '--success-color': '#00e676', '--warning-color': '#ffd400',
+        '--error-color': '#ff5252', '--info-color': '#40c4ff',
+      },
+    },
+  };
+
   function getCardStyle(hass) {
     const id = cardStyleEntityId(hass);
     const s = id ? hass.states[id].state : null;
-    return s === 'rounded' ? 'rounded' : 'native';
+    if (s === 'rounded' || (s && SAI_THEMES[s])) return s;
+    return 'native';
   }
 
   // Shadow-root CSS injected per card. Native = no overrides (HA defaults).
   // Rounded = larger radius + subtle border on the outer ha-card, plus
   // control-room accent custom properties that themed inner elements can use.
   function cardStyleCss(mode) {
+    const theme = SAI_THEMES[mode];
+    if (theme) {
+      const vars = Object.entries(theme.vars).map(([k, v]) => `${k}: ${v};`).join('\n        ');
+      return `
+      :host {
+        ${vars}
+        --sai-radius: ${theme.radius};
+        --sai-radius-sm: ${theme.radiusSm};
+        --sai-accent-amber: var(--warning-color);
+        --sai-accent-blue: var(--info-color);
+        --sai-accent-green: var(--success-color);
+        --sai-accent-violet: ${theme.violet};
+        color: var(--primary-text-color);
+      }
+      ha-card {
+        background: var(--ha-card-background) !important;
+        color: var(--primary-text-color) !important;
+        border-radius: var(--sai-radius) !important;
+        border: ${theme.border} !important;
+      }
+    `;
+    }
     if (mode !== 'rounded') return '';
     return `
       :host {
@@ -690,7 +764,7 @@
 
   // v1.14.0 — the four key accents resolve to the control-room palette via the
   // `--sai-accent-*` custom properties SolarAiBaseCard sets on :host in ROUNDED
-  // mode; the var() fallback is the original Material colour, so NATIVE mode is
+  // mode (and, since v1.33.0, to each built-in theme's accents); the var() fallback is the original Material colour, so NATIVE mode is
   // unchanged. Purple carries the schedule accent (SCHED_ACCENT below). No JS
   // mode-threading needed — the cascade inside each card's shadow root does it.
   const NAMED_COLORS = {

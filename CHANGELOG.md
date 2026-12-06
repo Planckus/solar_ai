@@ -17,6 +17,21 @@ A new sensor, *EV grid cost today* (*Elbil netomkostning i dag*), shows what the
 
 *Total savings today* is unchanged. Grid charging does not lower it, because it compares with buying everything from the grid, and the car's grid charging costs exactly that; the new sensor shows that cost on its own.
 
+### Added — colour themes for the dashboard cards
+
+The *Card style* select (*Kortstil*) has four built-in themes next to *Native* and *Rounded*. Each sets its own colours and shape for every Solar AI card, independent of the Home Assistant theme:
+
+| Theme | Look |
+|---|---|
+| Control room (*Kontrolrum*) | Dark blue-grey cards, amber, blue and green accents, large corner radius |
+| Daylight (*Dagslys*) | White cards, dark text, blue, green and red accents |
+| Nordic (*Nordisk*) | Dark slate cards, frost-blue accents, muted green, yellow and red |
+| High contrast (*Høj kontrast*) | Black cards, white text, bright accents and strong borders |
+
+- A theme sets the Home Assistant colour variables, corner radius and border inside each card, so every element follows. The page background between the cards still follows the Home Assistant theme.
+- All cards switch at once when the select changes. *Native* and *Rounded* look as before, and *Native* stays the default.
+- The select is now on the dashboard's settings page under *Appearance*. Existing dashboards get the new card by running the `battery_arbitrage.create_dashboard` service with `force: true`, which replaces the Solar AI dashboard with the bundled version.
+
 ---
 
 ## [1.32.5] — 2026-11-27

@@ -379,7 +379,7 @@
         "name": "Kortstil",
         "state": {
           "native": "Native Solar AI",
-          "rounded": "Rounded theme"
+          "rounded": "Rounded theme", "control_room": "Kontrolrum", "daylight": "Dagslys", "nordic": "Nordisk", "high_contrast": "Høj kontrast"
         }
       },
       "ev_modbus_current_step": {

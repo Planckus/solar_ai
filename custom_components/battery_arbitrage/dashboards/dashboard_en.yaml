@@ -879,6 +879,14 @@ views:
       - entity: select.solar_ai_price_area
         name: Price area
     - type: custom:solar-ai-entities-card
+      title: Appearance
+      icon_color: purple
+      icon: mdi:palette-swatch-outline
+      show_header_toggle: false
+      entities:
+      - entity: select.solar_ai_kortstil
+        name: Card style (theme)
+    - type: custom:solar-ai-entities-card
       title: EV charger
       icon_color: blue
       icon: mdi:ev-station

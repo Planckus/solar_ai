@@ -44,6 +44,7 @@
  "select.solar_ai_ev_maksimum_opladningshastighed": "ev_max_amps",
  "select.solar_ai_ev_minimum_opladningshastighed": "ev_min_amps",
  "select.solar_ai_ev_opladningstilstand": "ev_mode",
+ "select.solar_ai_kortstil": "card_style",
  "select.solar_ai_live_data_source": "live_data_source",
  "select.solar_ai_price_area": "price_area",
  "select.solar_ai_solar_forecast_source": "solar_forecast_source",
