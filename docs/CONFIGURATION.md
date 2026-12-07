@@ -399,15 +399,19 @@ These select which devices receive the notifications enabled above. If no device
 
 | Option | Look |
 |---|---|
-| Native | Your Home Assistant theme's colours and card shape (default) |
+| Native | Your Home Assistant theme's colours and card shape (default before v1.36.0) |
 | Rounded | Home Assistant colours with a larger corner radius, a thin border and control-room accents |
 | Control room | Own colours: dark blue-grey cards, amber, blue and green accents |
 | Daylight | Own colours: white cards, dark text, blue, green and red accents |
 | Nordic | Own colours: dark slate cards, frost-blue accents, muted green, yellow and red |
 | High contrast | Own colours: black cards, white text, bright accents, strong borders |
-| Glass | Own colours: translucent frosted cards with a soft blue and amber glow; smaller corners and lighter blur on screens up to 600 px wide |
+| Glass | Own colours: translucent frosted cards with a soft blue and amber glow; smaller corners and lighter blur on screens up to 600 px wide (default) |
 
 All Solar AI cards switch at once. Themes with their own colours do not change the page background between the cards, which follows the Home Assistant theme.
+
+### Home Assistant theme: Solar AI Glass
+
+Solar AI registers a Home Assistant theme, *Solar AI Glass*, when it starts. It has the colours of the *Glass* card style and applies to the whole page: background, sidebar, header and dialogs. It needs no `configuration.yaml` change. Pick it under your profile, *Theme*, or set it as the default for all users with the action `frontend.set_theme`. It is declared for dark mode only (`modes: dark`), so Home Assistant shows it in dark mode and uses its dark palette for input fields. A theme with the same name in your own themes folder takes precedence, and `frontend.reload_themes` keeps the theme listed.
 
 ---
 

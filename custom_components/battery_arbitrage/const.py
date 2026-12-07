@@ -185,8 +185,7 @@ DEFAULT_EV_CHARGER_BACKEND = EV_BACKEND_OCPP
 # v1.14.0 — dashboard card style selector (per HA instance). The bundled Lovelace
 # cards read this to switch their surface treatment: NATIVE = today's look;
 # ROUNDED = the rounded "control-room" look (radius/surfaces/accents). Colours
-# still come from the active HA theme in both. Default keeps existing installs
-# unchanged.
+# still come from the active HA theme in both.
 CONF_CARD_STYLE = "card_style"
 CARD_STYLE_NATIVE = "native"
 CARD_STYLE_ROUNDED = "rounded"
@@ -202,7 +201,7 @@ CARD_STYLE_OPTIONS = [
     CARD_STYLE_DAYLIGHT, CARD_STYLE_NORDIC, CARD_STYLE_HIGH_CONTRAST,
     CARD_STYLE_GLASS,
 ]
-DEFAULT_CARD_STYLE = CARD_STYLE_NATIVE
+DEFAULT_CARD_STYLE = CARD_STYLE_GLASS  # v1.36.0; Native before
 
 # FoxESS Modbus charger connection (only used when backend == foxess_modbus).
 CONF_FOXESS_CHARGER_HOST = "foxess_charger_host"

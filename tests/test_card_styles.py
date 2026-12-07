@@ -29,5 +29,6 @@ def test_every_colour_theme_is_defined_in_the_bundle():
     assert _themes_in_bundle() == colour_themes
 
 
-def test_default_is_unchanged():
-    assert C.DEFAULT_CARD_STYLE == C.CARD_STYLE_NATIVE
+def test_default_is_glass():
+    # v1.36.0 — Glass is the default card style (Native before).
+    assert C.DEFAULT_CARD_STYLE == C.CARD_STYLE_GLASS

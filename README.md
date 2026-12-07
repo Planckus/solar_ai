@@ -115,7 +115,9 @@ Solar AI decides within limits you set. Each one is a number, switch or picker o
 
 | Setting | What it decides | Default |
 |---|---|---|
-| Card style (theme) | The look of every Solar AI card: *Native* (your Home Assistant theme), *Rounded*, or a built-in theme with its own colours and shape: *Control room*, *Daylight*, *Nordic*, *High contrast* or *Glass* (translucent frosted cards). All cards switch at once. The page background between the cards follows the Home Assistant theme | Native |
+| Card style (theme) | The look of every Solar AI card: *Native* (your Home Assistant theme), *Rounded*, or a built-in theme with its own colours and shape: *Control room*, *Daylight*, *Nordic*, *High contrast* or *Glass* (translucent frosted cards). All cards switch at once. The page background between the cards follows the Home Assistant theme | Glass |
+
+Solar AI also adds a Home Assistant theme, *Solar AI Glass*, with the same colours for the whole page: background, sidebar, header and dialogs. It installs with the integration and needs no `configuration.yaml` change. To use it, pick *Solar AI Glass* under your profile, *Theme*. It is a dark theme, so Home Assistant shows it in dark mode. A theme of your own with the same name takes precedence.
 
 The [configuration reference](docs/CONFIGURATION.md) describes every setting in full.
 
@@ -398,6 +400,13 @@ For installs on a Raspberry Pi / SD card, also enable the [disk-space alarm](#di
 ---
 
 ## Recent releases
+
+### v1.36.0 — Glass card style by default, Solar AI Glass theme
+
+Per-version detail is in the [CHANGELOG](CHANGELOG.md).
+
+- **Glass is the default card style:** installs that never chose a card style now show the Solar AI cards in *Glass*. A style chosen in the *Appearance* card is kept. To keep the previous look, select *Native*.
+- **Solar AI Glass theme:** a Home Assistant theme with the Glass colours for every dashboard, the sidebar and dialogs installs with the integration. Pick it under your profile, *Theme*. It is declared for dark mode, so input fields such as the date picker use the dark palette.
 
 ### v1.35.0 — bought and sold per period
 
