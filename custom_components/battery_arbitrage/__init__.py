@@ -402,6 +402,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     integration = await async_get_integration(hass, DOMAIN)
     await async_register_frontend(hass, integration.version or "0.0.0")
 
+    # v1.36.0 — the bundled Home Assistant theme, Solar AI Glass. HACS installs
+    # only this folder, so the theme is added to the frontend's list here.
+    # Never raises.
+    from .theme import async_register_theme
+    await async_register_theme(hass)
+
     # v0.51.0 — opt-in: auto-create the bundled Solar AI dashboard, once.
     # Guarded by a stored flag so it never re-creates a dashboard the user
     # later deleted, and never blocks entry setup if Lovelace internals change.

@@ -1,0 +1,57 @@
+# Solar AI Glass — a translucent "glass" look for all of Home Assistant.
+# Dark palette. Cards are translucent over a deep navy background with soft
+# blue and amber glows; the sidebar, header and dialogs stay near-opaque so
+# text remains readable. Declared as a dark theme (modes: dark), so Home
+# Assistant uses its dark palette for input fields and other built-in controls.
+# Solar AI registers this theme when it starts; pick it under your profile,
+# Theme. A theme with the same name in your own themes folder takes precedence.
+Solar AI Glass:
+  modes:
+    dark:
+      # Background behind every dashboard
+      lovelace-background: >-
+        radial-gradient(120% 90% at 0% 0%, rgba(64,110,180,0.55), transparent 55%),
+        radial-gradient(120% 90% at 100% 100%, rgba(170,105,60,0.40), transparent 55%),
+        linear-gradient(160deg, #0d1420 0%, #111827 55%, #0b0f18 100%) fixed
+      primary-background-color: "#0d1420"
+      secondary-background-color: "rgba(255,255,255,0.06)"
+
+      # Cards
+      ha-card-background: "rgba(16,22,36,0.55)"
+      ha-card-backdrop-filter: "blur(18px) saturate(150%)"
+      ha-card-border-radius: "22px"
+      ha-card-border-width: "1px"
+      ha-card-border-color: "rgba(255,255,255,0.14)"
+      ha-card-box-shadow: "0 8px 32px rgba(0,0,0,0.35), inset 0 1px 0 rgba(255,255,255,0.10)"
+      # Menus, pop-ups and dialogs: near-opaque so text stays readable
+      card-background-color: "rgba(20,27,42,0.97)"
+      mdc-theme-surface: "#161e2e"
+      ha-dialog-surface-background: "#161e2e"
+
+      # Text and lines
+      primary-text-color: "#ffffff"
+      secondary-text-color: "rgba(255,255,255,0.68)"
+      disabled-text-color: "rgba(255,255,255,0.40)"
+      text-primary-color: "#ffffff"
+      divider-color: "rgba(255,255,255,0.12)"
+      state-icon-color: "rgba(255,255,255,0.78)"
+
+      # Accents
+      primary-color: "#64d2ff"
+      accent-color: "#ff9f0a"
+      success-color: "#30d158"
+      warning-color: "#ff9f0a"
+      error-color: "#ff453a"
+      info-color: "#64d2ff"
+      switch-checked-color: "#64d2ff"
+
+      # Sidebar and header: navy with the same blue tint as the background glow,
+      # and a thin light edge (the sidebar's edge follows divider-color).
+      sidebar-background-color: "rgba(20,36,64,0.96)"
+      sidebar-text-color: "rgba(255,255,255,0.85)"
+      sidebar-icon-color: "rgba(255,255,255,0.68)"
+      sidebar-selected-text-color: "#64d2ff"
+      sidebar-selected-icon-color: "#64d2ff"
+      app-header-background-color: "rgba(22,40,70,0.94)"
+      app-header-border-bottom: "1px solid rgba(255,255,255,0.16)"
+      app-header-text-color: "#ffffff"

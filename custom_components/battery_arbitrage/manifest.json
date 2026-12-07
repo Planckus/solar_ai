@@ -1,7 +1,7 @@
 {
   "domain": "battery_arbitrage",
   "name": "Solar AI",
-  "after_dependencies": ["foxess_modbus", "http", "lovelace", "recorder"],
+  "after_dependencies": ["foxess_modbus", "frontend", "http", "lovelace", "recorder"],
   "codeowners": ["@planckus"],
   "config_flow": true,
   "dependencies": [],
@@ -11,5 +11,5 @@
   "issue_tracker": "https://github.com/Planckus/solar_ai/issues",
   "quality_scale": "custom",
   "requirements": ["ocpp>=2.1.0"],
-  "version": "1.35.0"
+  "version": "1.36.0"
 }

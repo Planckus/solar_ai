@@ -9,6 +9,22 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [1.36.0] — 2026-12-07
+
+### Changed — Glass is the default card style
+
+The *Card style* select defaults to *Glass* instead of *Native*. Installs that never chose a style show the Solar AI cards in *Glass* after the update; a style chosen in the *Appearance* card is kept. Select *Native* to keep the previous look.
+
+### Added — the Solar AI Glass theme installs with the integration
+
+Solar AI adds a Home Assistant theme, *Solar AI Glass*, to the frontend's theme list when it starts. It has the colours of the *Glass* card style and applies to every dashboard, the sidebar, the header and dialogs: translucent cards over a dark navy background with a blue and amber glow, with near-opaque sidebar, header and dialogs. The theme file is in the integration's folder (`themes/solar_ai_glass.yaml`), so HACS installs it and no `configuration.yaml` change is needed. Pick it under the user profile, *Theme*, or set it as the default with `frontend.set_theme`.
+
+- The theme is declared for dark mode only (`modes: dark`), so Home Assistant uses its dark palette for input fields such as the date picker.
+- A theme with the same name loaded from your own themes folder takes precedence.
+- `frontend.reload_themes` replaces the theme list with the themes from YAML. Solar AI adds its theme back on the same event, and restores it as the default theme when the stored default names it. The same restore runs at start-up, because the frontend sets up before Solar AI and would otherwise fall back to the built-in default.
+
+---
+
 ## [1.35.0] — 2026-12-06
 
 ### Added — bought and sold per period

@@ -463,7 +463,8 @@ class BatteryArbitrageCardStyleSelect(_ConfigSelectBase):
     Per HA instance. The bundled Lovelace cards read this select's state and
     switch their surface treatment (radius/surfaces/accents); colours still come
     from the active HA theme in both styles. Backed by `_stored["card_style"]`
-    via `_ConfigSelectBase`; default keeps existing installs on the native look.
+    via `_ConfigSelectBase`. Default Glass since v1.36.0 (Native before);
+    installs that never chose a style follow the default.
     """
 
     _attr_translation_key = "card_style"
