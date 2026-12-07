@@ -1569,6 +1569,11 @@ class TestNoEvccHoldInForceModes:
         c._ev_lock_demand = False
         c._ev_battery_locked = False
         c._force_charge_active = False
+        c._grid_charge_since = None
+        c._charge_takeover_since = None
+        c._charge_takeover_refreshed_at = None
+        c._charge_takeover_setpoint_kw = 0.0
+        c._charge_guard_notice = None
         c._effective_floor_soc = 10
         c._stored = {}
         for name in ("_evcc_post", "_set_work_mode", "_set_charge_power",

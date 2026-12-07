@@ -1170,3 +1170,14 @@ EFFICIENCY_MIN_TOTAL_KWH = 100      # kWh — minimum lifetime charge before tru
 # threshold + hysteresis, so a borderline reading doesn't spam notifications.
 DEFAULT_DISK_ALARM_THRESHOLD_PCT = 10.0    # warn under 10% free by default
 DISK_ALARM_RECOVERY_HYSTERESIS_PCT = 3.0   # clear only above threshold + 3 pts
+
+# v1.37.0 — grid-charge guard. A grid charge that leaves the battery below
+# GRID_CHARGE_STALL_KW for GRID_CHARGE_STALL_SECONDS (SoC below max) counts as
+# not charging: Solar AI notifies, and on H3 Smart / H3 Pro takes over through
+# remote control (charge_guard.py).
+GRID_CHARGE_STALL_SECONDS = 300
+GRID_CHARGE_STALL_KW = 0.1
+CHARGE_GUARD_NOTIFICATION_ID = "battery_arbitrage_charge_guard"
+# Solar AI drives a grid charge through remote control itself only while PV
+# produces less than this; with sun, foxess_modbus' Force Charge keeps PV in use.
+GRID_CHARGE_DIRECT_MAX_PV_KW = 0.1
