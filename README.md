@@ -402,6 +402,12 @@ For installs on a Raspberry Pi / SD card, also enable the [disk-space alarm](#di
 
 ## Recent releases
 
+### v1.38.0 — export through remote control
+
+Per-version detail is in the [CHANGELOG](CHANGELOG.md).
+
+- **Export through remote control:** on a FoxESS H3 Smart or H3 Pro, an export runs under Solar AI's own remote control (Self Use underneath, an export setpoint refreshed every tick) instead of foxess_modbus' Force Discharge. The on-grid Min-SoC is raised to the export floor before the export starts. See [Grid-charge guard](#grid-charge-guard).
+
 ### v1.37.0 — grid charging through remote control, grid-charge guard
 
 Per-version detail is in the [CHANGELOG](CHANGELOG.md).
@@ -1361,7 +1367,7 @@ Solar AI reads the inverter and also writes to it. A Modbus connection set up re
 |---|---|
 | Sensors it reads | battery state of charge, lowest cell temperature, battery charge and discharge power, battery charge and discharge lifetime totals, load power, feed-in, grid consumption, PV power |
 | Entities it writes | `select.*_work_mode`, `number.*_force_charge_power`, `number.*_force_discharge_power`, `number.*_max_discharge_current`, `number.*_min_soc_on_grid` |
-| Services it calls | `foxess_modbus.read_registers` and `foxess_modbus.write_registers`, for the export limit (register 46616), the PV-curtailment flag (register 49251) and, on H3 Smart and H3 Pro, grid charging through remote control (registers 46001–46004) |
+| Services it calls | `foxess_modbus.read_registers` and `foxess_modbus.write_registers`, for the export limit (register 46616), the PV-curtailment flag (register 49251) and, on H3 Smart and H3 Pro, grid charging and export through remote control (registers 46001–46004) |
 
 ### Grid-charge guard
 
@@ -1384,6 +1390,8 @@ Under remote control:
 - The remote-control timeout is three ticks, at least 60 s. If Solar AI stops refreshing, the inverter returns to Self Use when it runs out.
 - In EV Full mode the battery discharge lock is released only while remote control is refreshed, so the battery does not feed the car in Self Use.
 - The mode is chosen when the grid charge starts. A charge that runs past sunrise stays under remote control and displaces PV until it ends.
+
+Exports on an H3 Smart or H3 Pro also run under remote control (v1.38.0): the on-grid Min-SoC is raised to the export floor first, then Self Use is set and the export setpoint written, refreshed every tick. The setpoint is the export power cap, or the Force Discharge power entity's maximum when the cap is 0. The inverter stops at the raised Min-SoC. If remote control cannot be set up, Force Discharge is used.
 
 The entity names above are the defaults; each one is selectable in Solar AI's options if your inverter device carries a different name.
 

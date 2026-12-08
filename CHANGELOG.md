@@ -9,6 +9,22 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [1.38.0] — 2026-12-08
+
+### Changed — export through the inverter's remote control on H3 Smart and H3 Pro
+
+On a FoxESS H3 Smart or H3 Pro, an export no longer uses foxess_modbus' Force Discharge. Solar AI drives the inverter's remote control itself, as it does for a grid charge without PV since v1.37.0:
+
+- It raises the on-grid Min-SoC to the export floor first, then sets *Self Use* and, once the inverter reports it, writes the remote-control timeout, the export setpoint and remote enable (registers 46001–46004).
+- The setpoint is the export power cap, or the maximum of the Force Discharge power entity when the cap is 0. It is refreshed every tick, so a changed cap applies within one tick, and also on ticks with an unreliable SoC reading. The inverter stops at the raised Min-SoC, as under Force Discharge.
+- When the export ends, remote control is switched off before the next work mode. The timeout is three ticks, at least 60 s. If Solar AI stops refreshing, the inverter returns to Self Use, where foxess_modbus' Force Discharge returned to Feed-in First.
+- If remote control cannot be set up, Solar AI selects Force Discharge as before. Other inverters use Force Discharge.
+- The FoxESS work mode select shows *Self Use* while Solar AI drives remote control: during an export, and during a grid charge started without PV (v1.37.0). Automations that trigger on *Force Charge* or *Force Discharge* in that select no longer fire for those on an H3 Smart or H3 Pro. Solar AI's own operating mode sensor still shows the export or grid charge.
+
+Why: with grid charging and export under Solar AI's own remote control, the work modes that foxess_modbus emulates are no longer used on these models. foxess_modbus still provides the connection, the sensors and the register writes.
+
+---
+
 ## [1.37.0] — 2026-12-08
 
 ### Why: a flaw in foxess_modbus' Force Charge

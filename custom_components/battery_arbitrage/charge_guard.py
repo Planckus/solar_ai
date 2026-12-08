@@ -72,6 +72,11 @@ def import_setpoint_w(charge_kw: float) -> int:
     return -int(round(max(0.0, charge_kw) * 1000))
 
 
+def export_setpoint_w(discharge_kw: float) -> int:
+    """Active-power setpoint that exports `discharge_kw` to the grid (v1.38.0)."""
+    return int(round(max(0.0, discharge_kw) * 1000))
+
+
 def remote_timeout_s(tick_seconds: float) -> int:
     """Remote-control timeout: three ticks, at least 60 s. The inverter falls
     back to its work mode (Self Use) when Solar AI stops refreshing."""

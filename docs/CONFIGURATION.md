@@ -189,7 +189,7 @@ All number entities are editable from the *Indstillinger* tab. Changes apply on 
 
 - Range: 0–10 kW
 - Default: 0 (no cap)
-- Effect: maximum export power written to the inverter's Force Discharge register. 0 means use the inverter's own maximum.
+- Effect: maximum export power. On an H3 Smart or H3 Pro it is the export setpoint of Solar AI's own remote control, re-read every tick; on other inverters it is written to the Force Discharge power entity. 0 means use the inverter's own maximum.
 - Change it: if the contract limits export, or to throttle export within other constraints.
 
 #### Grid import limit — `grid_max_kw`

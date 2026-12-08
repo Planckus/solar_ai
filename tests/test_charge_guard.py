@@ -89,6 +89,8 @@ def _coord(model="H3-10.0-Smart - LAN", fail_writes=False, select_sticks=True,
     c._charge_takeover_refreshed_at = None
     c._charge_takeover_setpoint_kw = 0.0
     c._charge_guard_notice = None
+    c._discharge_remote_since = None
+    c._discharge_remote_refreshed_at = None
     c._force_charge_active = False
     c._ev_battery_locked = False
     c.get_current_charge_rate = lambda: 2.11
@@ -400,3 +402,94 @@ def test_leaving_grid_charging_releases_the_takeover():
     assert calls[0][2]["start_address"] == 46001 and calls[0][2]["values"] == "0"
     assert calls[1][2].get("option") == "Self Use"
     assert c._charge_takeover_since is None and c._grid_charge_since is None
+
+
+# ── v1.38.0 — Force Discharge through remote control ────────────────────────
+
+def _export_ready(c, current_mode="normal", max_export_kw=5.0):
+    from unittest.mock import AsyncMock
+    CO = _transition_ready(c, current_mode, False)
+    c._stored = {"max_export_kw": max_export_kw}
+    c._effective_floor_soc = 40.0
+    c._discharge_remote_since = None
+    c._discharge_remote_refreshed_at = None
+    order = c.hass.services.calls
+
+    async def _floor(soc):
+        order.append(("floor", "raise", {"soc": soc}))
+    c._apply_export_floor_min_soc = _floor
+    c._set_discharge_power = AsyncMock()
+    return CO
+
+
+def _export(c):
+    from unittest.mock import MagicMock, patch
+
+    from custom_components.battery_arbitrage import coordinator as CO
+    with patch.object(CO, "async_get_clientsession", MagicMock()):
+        _run(c._transition_to(CO.MODE_EXPORTING))
+
+
+def test_export_drives_remote_control_directly():
+    assert G.export_setpoint_w(5.0) == 5000 and G.export_setpoint_w(-1) == 0
+    c = _coord()
+    _export_ready(c)
+    _export(c)
+    calls = c.hass.services.calls
+    assert calls[0][:2] == ("floor", "raise")                 # floor before discharge
+    selects = [d.get("option") for dom, svc, d in calls if dom == "select"]
+    assert selects == ["Self Use"]                             # never Force Discharge
+    assert _writes(c) == [(46002, "60"), (46003, "0, 5000"), (46001, "1")]
+    assert c._discharge_remote_since is not None
+
+
+def test_export_cap_zero_uses_the_entity_maximum():
+    c = _coord()
+    _export_ready(c, max_export_kw=0.0)
+    _export(c)
+    assert (46003, "0, 10000") in _writes(c)
+
+
+def test_export_falls_back_to_force_discharge():
+    c = _coord(fail_writes=True)
+    _export_ready(c)
+    _export(c)
+    selects = [d.get("option") for dom, svc, d in c.hass.services.calls if dom == "select"]
+    assert selects == ["Self Use", "Force Discharge"]
+    assert (46001, "0") in _writes(c)
+    assert c._discharge_remote_since is None
+
+
+def test_export_on_other_inverters_uses_force_discharge():
+    c = _coord(model="H1-5.0-E-G2")
+    _export_ready(c)
+    _export(c)
+    selects = [d.get("option") for dom, svc, d in c.hass.services.calls if dom == "select"]
+    assert selects == ["Force Discharge"]
+    assert _writes(c) == []
+
+
+def test_export_refresh_follows_the_cap_and_never_raises():
+    c = _coord()
+    _export_ready(c)
+    _export(c)
+    c.hass.services.calls.clear()
+    c._stored["max_export_kw"] = 3.0
+    _run(c._discharge_remote_tick())
+    assert _writes(c) == [(46002, "60"), (46003, "0, 3000"), (46001, "1")]
+    c.hass.services.fail_writes = True
+    _run(c._discharge_remote_tick())                           # logged, not raised
+
+
+def test_leaving_export_releases_remote_control_first():
+    from unittest.mock import MagicMock, patch
+    c = _coord()
+    CO = _export_ready(c)
+    _export(c)
+    c.hass.services.calls.clear()
+    c._current_mode = CO.MODE_EXPORTING
+    with patch.object(CO, "async_get_clientsession", MagicMock()):
+        _run(c._transition_to(CO.MODE_NORMAL))
+    calls = c.hass.services.calls
+    assert calls[0][2].get("start_address") == 46001 and calls[0][2]["values"] == "0"
+    assert c._discharge_remote_since is None

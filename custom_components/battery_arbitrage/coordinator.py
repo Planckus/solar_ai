@@ -645,6 +645,9 @@ class BatteryArbitrageCoordinator(DataUpdateCoordinator):
         self._charge_takeover_refreshed_at: datetime | None = None
         self._charge_takeover_setpoint_kw: float = 0.0
         self._charge_guard_notice: str | None = None
+        # v1.38.0 — Force Discharge through Solar AI's own remote control.
+        self._discharge_remote_since: datetime | None = None
+        self._discharge_remote_refreshed_at: datetime | None = None
         # ── Short-term solar correction (v0.28.6) ────────────────────────
         # Intra-hour Kalman-style residual: compare actual mean PV in each
         # closed 15-min slot against the Solcast forecast for that slot,
@@ -3335,6 +3338,10 @@ class BatteryArbitrageCoordinator(DataUpdateCoordinator):
             # floor has genuinely risen since the last write.
             if new_mode == MODE_EXPORTING:
                 await self._apply_export_floor_min_soc(self._effective_floor_soc)
+                await self._discharge_remote_tick()
+        elif self._discharge_remote_since is not None and self._current_mode == MODE_EXPORTING:
+            # v1.38.0 — refreshed on every tick, as for a grid charge below.
+            await self._discharge_remote_tick()
         elif self._charge_takeover_since is not None and self._current_mode == MODE_GRID_CHARGING:
             # v1.37.0 — Solar AI's own remote control must be refreshed on every
             # tick, or the inverter's timeout returns it to Self Use: also for a
@@ -3789,6 +3796,9 @@ class BatteryArbitrageCoordinator(DataUpdateCoordinator):
         # v1.16.0 — leaving Force Charge: re-engage the EV battery lock before
         # the inverter changes mode, so there is no window in which the battery
         # can feed a FULL-mode car.
+        if new_mode != MODE_EXPORTING:
+            # v1.38.0 — hand remote control back before the next work mode.
+            await self._discharge_remote_release()
         if new_mode != MODE_GRID_CHARGING:
             self._grid_charge_since = None
             self._force_charge_active = False
@@ -3802,16 +3812,27 @@ class BatteryArbitrageCoordinator(DataUpdateCoordinator):
             # v0.47.6 — Force Discharge actively pushes the battery to the grid.
             # (The old "Feed-in First" only re-routes solar surplus and does not
             # discharge the battery at night, so arbitrage export never fired.)
-            await self._set_work_mode(WORK_MODE_FORCE_DISCHARGE)
+            # v0.65.0 — HARDWARE floor backstop: raise the on-grid Min-SoC to the
+            # export floor so Force Discharge physically stops at the floor even
+            # if a Solar AI tick stalls. Restored the moment we leave EXPORTING.
+            # v1.38.0 — raised before the discharge starts.
+            await self._apply_export_floor_min_soc(self._effective_floor_soc)
             # Set the discharge power: user export cap if configured, else 0 →
             # full rate (the entity's max). Always set it now that we Force
             # Discharge, so the inverter actually exports.
             max_export_kw = float(self._stored.get("max_export_kw", DEFAULT_MAX_EXPORT_KW))
             await self._set_discharge_power(max_export_kw)
-            # v0.65.0 — HARDWARE floor backstop: raise the on-grid Min-SoC to the
-            # export floor so Force Discharge physically stops at the floor even
-            # if a Solar AI tick stalls. Restored the moment we leave EXPORTING.
-            await self._apply_export_floor_min_soc(self._effective_floor_soc)
+            direct = False
+            if charge_guard.supports_remote_takeover(self._inverter_model()):
+                # v1.38.0 — on an H3 Smart or H3 Pro Solar AI drives the
+                # inverter's remote control itself instead of selecting
+                # foxess_modbus' Force Discharge: Self Use underneath, a
+                # positive (export) setpoint refreshed every tick. The inverter
+                # still stops at the on-grid Min-SoC raised above.
+                direct = await self._discharge_remote_start(
+                    self._discharge_kw(max_export_kw), datetime.now(timezone.utc))
+            if not direct:
+                await self._set_work_mode(WORK_MODE_FORCE_DISCHARGE)
             # v1.31.8 — no EVCC battery mode is sent here. When EVCC controls a
             # FoxESS battery, its "hold" switches remote control off, sets Self
             # Use and writes 0 A to Max Discharge Current, which cancels Force
@@ -4314,15 +4335,88 @@ class BatteryArbitrageCoordinator(DataUpdateCoordinator):
         The setpoint goes before the enable, so a stale value from earlier
         remote control is never live; the timeout is rewritten in case the
         inverter restarted."""
+        await self._remote_write(charge_guard.import_setpoint_w(setpoint_kw))
+        self._charge_takeover_refreshed_at = datetime.now(timezone.utc)
+        self._charge_takeover_setpoint_kw = setpoint_kw
+
+    async def _remote_write(self, watts: int) -> None:
+        """Write the remote-control timeout, the active-power setpoint (W,
+        negative imports) and remote enable, in that order: the setpoint goes
+        before the enable, so a stale value is never live, and the timeout is
+        rewritten in case the inverter restarted."""
         await self._write_inverter_registers(
             charge_guard.REMOTE_TIMEOUT_REGISTER,
             [charge_guard.remote_timeout_s(self.update_interval.total_seconds())])
         await self._write_inverter_registers(
             charge_guard.REMOTE_ACTIVE_POWER_REGISTER,
-            list(charge_guard.active_power_words(charge_guard.import_setpoint_w(setpoint_kw))))
+            list(charge_guard.active_power_words(watts)))
         await self._write_inverter_registers(charge_guard.REMOTE_ENABLE_REGISTER, [1])
-        self._charge_takeover_refreshed_at = datetime.now(timezone.utc)
-        self._charge_takeover_setpoint_kw = setpoint_kw
+
+    # ── v1.38.0 — Force Discharge through remote control ─────────────────
+
+    def _discharge_kw(self, max_kw: float) -> float:
+        """Export rate (kW): the user's export cap, or the Force Discharge power
+        entity's maximum when the cap is 0, clamped to that maximum."""
+        entity = self.config.get("foxess_force_discharge_entity", FOXESS_FORCE_DISCHARGE_ENTITY)
+        st = self.hass.states.get(entity)
+        try:
+            ent_max = float(st.attributes.get("max", 10.0)) if st else 10.0
+        except (TypeError, ValueError):
+            ent_max = 10.0
+        return round(ent_max if max_kw <= 0 else max(0.0, min(float(max_kw), ent_max)), 3)
+
+    async def _discharge_remote_start(self, discharge_kw: float, now: datetime) -> bool:
+        """Switch to Self Use, then drive remote control with an export setpoint.
+
+        Self Use first: foxess_modbus then stops handling Force Discharge, and
+        it is the mode the inverter returns to if the remote-control timeout
+        runs out. Remote control is switched on only once the inverter reports
+        Self Use. False if it could not be set up; nothing is left enabled.
+        """
+        try:
+            await self._set_work_mode(WORK_MODE_SELF_USE)
+            wm = self.hass.states.get(
+                self.config.get("foxess_work_mode_entity", "select.foxessmodbus_work_mode"))
+            if wm is None or wm.state != WORK_MODE_SELF_USE:
+                raise RuntimeError(
+                    f"work mode is {wm.state if wm else 'unavailable'}, not Self Use")
+            # Set first, so a failure part-way still switches remote control off.
+            self._discharge_remote_since = now
+            await self._remote_write(charge_guard.export_setpoint_w(discharge_kw))
+            self._discharge_remote_refreshed_at = datetime.now(timezone.utc)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.error("Export: remote control could not be set up: %s", err)
+            await self._discharge_remote_release()
+            return False
+        _LOGGER.info("Export: remote control at %.2f kW", discharge_kw)
+        return True
+
+    async def _discharge_remote_tick(self) -> None:
+        """Refresh the export setpoint while Solar AI drives remote control.
+        Reads the export cap each time, so a change applies on the next tick.
+        Never raises."""
+        if self._discharge_remote_since is None:
+            return
+        max_export_kw = float(self._stored.get("max_export_kw", DEFAULT_MAX_EXPORT_KW))
+        try:
+            await self._remote_write(
+                charge_guard.export_setpoint_w(self._discharge_kw(max_export_kw)))
+            self._discharge_remote_refreshed_at = datetime.now(timezone.utc)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("Export: remote-control refresh failed: %s", err)
+
+    async def _discharge_remote_release(self) -> None:
+        """Switch remote control off again, if Solar AI switched it on for an export."""
+        if self._discharge_remote_since is None:
+            return
+        self._discharge_remote_since = None
+        self._discharge_remote_refreshed_at = None
+        try:
+            await self._write_inverter_registers(charge_guard.REMOTE_ENABLE_REGISTER, [0])
+            _LOGGER.info("Export: remote control released")
+        except Exception as err:  # noqa: BLE001
+            # The inverter's timeout ends it anyway and returns to Self Use.
+            _LOGGER.warning("Export: could not release remote control: %s", err)
 
     async def _charge_takeover_release(self) -> None:
         """Switch remote control off again, if Solar AI switched it on."""
