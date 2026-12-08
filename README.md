@@ -59,6 +59,7 @@ Solar AI tunes itself to your specific system instead of running on fixed assump
 ### Safe and transparent
 
 - **Respects your main fuse.** Total grid draw (house + battery + EV) is held under your breaker rating, so charging never trips the main.
+- **Checks that a grid charge reaches the battery.** On a FoxESS H3 Smart or H3 Pro, a grid charge without PV production runs under Solar AI's own remote control. Any other grid charge that still takes less than 0.1 kW after five minutes gets a notification, and on those models Solar AI takes over. See [Grid-charge guard](#grid-charge-guard).
 - **Protects the battery.** It accounts for cycle wear and temperature and keeps a health floor, so chasing a few øre never costs you battery life.
 - **Watches its own models.** A **Model health** sensor flags any learned value that has drifted, pinned at a safety limit, or whose predictions have gone persistently wrong — and resets a clearly-broken learner on its own — so a silent model error surfaces instead of quietly skewing decisions. Learned values are also clamped to safe bands so none can ever run away.
 - **Show, then trust.** Run it in monitoring mode first — it shows exactly what it *would* do on a built-in dashboard (prices, the plan, battery, EV, earnings and history) — and hand over control only when you're satisfied.
@@ -400,6 +401,25 @@ For installs on a Raspberry Pi / SD card, also enable the [disk-space alarm](#di
 ---
 
 ## Recent releases
+
+### v1.39.0 — Prices card finds its own sensors
+
+Per-version detail is in the [CHANGELOG](CHANGELOG.md).
+
+- **Prices card without entity ids:** the Prices card finds Solar AI's buy-price forecast and plan sensors by translation key when `entity` or `plan_entity` is missing or does not exist on the install. `type: custom:solar-ai-price-card` is enough on your own dashboard, and adding *Solar AI Prices* from the card picker gives a working card. See [Dashboard cards](#dashboard-cards-no-hacs-install-needed).
+
+### v1.38.0 — export through remote control
+
+Per-version detail is in the [CHANGELOG](CHANGELOG.md).
+
+- **Export through remote control:** on a FoxESS H3 Smart or H3 Pro, an export runs under Solar AI's own remote control (Self Use underneath, an export setpoint refreshed every tick) instead of foxess_modbus' Force Discharge. The on-grid Min-SoC is raised to the export floor before the export starts. See [Grid-charge guard](#grid-charge-guard).
+
+### v1.37.0 — grid charging through remote control, grid-charge guard
+
+Per-version detail is in the [CHANGELOG](CHANGELOG.md).
+
+- **Grid charging through remote control:** on a FoxESS H3 Smart or H3 Pro, a grid charge that starts without PV production runs under Solar AI's own remote control (Self Use underneath, an import setpoint refreshed every tick), the way the FoxESS app's force charge does. foxess_modbus' Force Charge treats a PV string voltage at night as sun and can leave the inverter in Back-up with the battery at 0 kW. With sun, Force Charge is used as before, because it keeps PV in use.
+- **Grid-charge guard:** when a Force Charge has not reached the battery after five minutes, Solar AI shows a notification, and on an H3 Smart or H3 Pro it takes over through remote control. See [Grid-charge guard](#grid-charge-guard).
 
 ### v1.36.0 — Glass card style by default, Solar AI Glass theme
 
@@ -1353,7 +1373,31 @@ Solar AI reads the inverter and also writes to it. A Modbus connection set up re
 |---|---|
 | Sensors it reads | battery state of charge, lowest cell temperature, battery charge and discharge power, battery charge and discharge lifetime totals, load power, feed-in, grid consumption, PV power |
 | Entities it writes | `select.*_work_mode`, `number.*_force_charge_power`, `number.*_force_discharge_power`, `number.*_max_discharge_current`, `number.*_min_soc_on_grid` |
-| Services it calls | `foxess_modbus.read_registers` and `foxess_modbus.write_registers`, for the export limit (register 46616) and the PV-curtailment flag (register 49251) |
+| Services it calls | `foxess_modbus.read_registers` and `foxess_modbus.write_registers`, for the export limit (register 46616), the PV-curtailment flag (register 49251) and, on H3 Smart and H3 Pro, grid charging and export through remote control (registers 46001–46004) |
+
+### Grid-charge guard
+
+foxess_modbus implements *Force Charge* through the inverter's remote control. When a PV string reads above about 70 V without sun and the inverter reports a battery charge limit of 0 W, foxess_modbus switches remote control off and leaves the inverter in *Back-up*, which holds the battery. Force Charge then shows as active while the battery takes 0 kW.
+
+How Solar AI runs a grid charge:
+
+| Situation | What Solar AI does |
+|---|---|
+| H3 Smart or H3 Pro, PV below 0.1 kW at the start | Sets *Self Use* and, once the inverter reports it, writes the remote-control timeout, the import setpoint and remote enable (registers 46001–46004), refreshed every tick |
+| PV production, an unknown PV reading, or another inverter | Selects *Force Charge*. foxess_modbus adjusts the import to keep PV in use |
+| Battery below 0.1 kW five minutes into a Force Charge, SoC below max | Shows a notification, *Solar AI: battery not charging*. On an H3 Smart or H3 Pro it takes over once through remote control; if that fails, Force Charge is selected again |
+| Battery below 0.1 kW five minutes into a charge under remote control | Shows the notification: the battery is not charging, although Solar AI drives remote control |
+| The grid charge ends | Switches remote control off before the next work mode |
+
+Under remote control:
+
+- The setpoint is the Force Charge rate: the learned rate, capped to the main fuse headroom. It is 0 W when no headroom is left.
+- At the maximum SoC the setpoint is 0 W, which holds the battery. The inverter does not stop at its Max SoC under remote control, so Solar AI uses the lower of its own maximum and the inverter's.
+- The remote-control timeout is three ticks, at least 60 s. If Solar AI stops refreshing, the inverter returns to Self Use when it runs out.
+- In EV Full mode the battery discharge lock is released only while remote control is refreshed, so the battery does not feed the car in Self Use.
+- The mode is chosen when the grid charge starts. A charge that runs past sunrise stays under remote control and displaces PV until it ends.
+
+Exports on an H3 Smart or H3 Pro also run under remote control (v1.38.0): the on-grid Min-SoC is raised to the export floor first, then Self Use is set and the export setpoint written, refreshed every tick. The setpoint is the export power cap, or the Force Discharge power entity's maximum when the cap is 0. The inverter stops at the raised Min-SoC. If remote control cannot be set up, Force Discharge is used.
 
 The entity names above are the defaults; each one is selectable in Solar AI's options if your inverter device carries a different name.
 
@@ -1415,6 +1459,14 @@ If the tomorrow field is left blank, the optimiser plans against a 24-h horizon 
 As of v0.74.0, the dashboard is entirely first-party: every card it uses (`solar-ai-status-card`, `solar-ai-mode-picker-card`, `solar-ai-chart-card`, `solar-ai-grid-card`, `solar-ai-nav-card`, `solar-ai-view-card`) ships inside the integration itself and registers automatically at startup — no Mushroom, ApexCharts Card, Power Flow Card Plus, card-mod, or button-card required, and no separate frontend resource to add by hand. Native Home Assistant cards (`entities`, `markdown`, `history-graph`, etc.) are used unchanged everywhere they're a good fit.
 
 If a card ever shows "Custom element doesn't exist", restart Home Assistant once (this re-runs the auto-registration) and hard-refresh the browser.
+
+**Prices card on your own dashboard (v1.39.0).** The Prices card (`solar-ai-price-card`) finds Solar AI's buy-price forecast and plan sensors itself, so it needs no entity ids:
+
+```yaml
+type: custom:solar-ai-price-card
+```
+
+Adding *Solar AI Prices* from the card picker gives the same. `entity` and `plan_entity` are optional. When one is set and exists, the card uses it. When it is missing or does not exist on your install, the card looks the sensor up by its translation key, as the dashboard does on creation (see [Dashboard entity ids](#dashboard-entity-ids)).
 
 ### FoxESS Modbus entity IDs
 

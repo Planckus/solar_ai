@@ -9,6 +9,69 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [1.39.0] — 2026-12-08
+
+### Added — the Prices card finds its own sensors
+
+The Prices card (`solar-ai-price-card`) no longer needs entity ids:
+
+- `entity` and `plan_entity` are optional. When one is missing, or names an entity that does not exist on the install, the card uses Solar AI's sensor with the translation key `price_forecast` or `todays_plan`, found in Home Assistant's entity registry. An id that exists is used as written.
+- Adding *Solar AI Prices* from the card picker gives a working card. Before, the card stopped with "entity is required".
+
+Why: entity ids depend on the language and device name an install was set up with, so the ids in the bundled dashboard do not exist on every install. The dashboard rewrites them when the integration creates it, but a card written by hand on another dashboard showed "No price data yet" with ids from another install.
+
+---
+
+## [1.38.0] — 2026-12-08
+
+### Changed — export through the inverter's remote control on H3 Smart and H3 Pro
+
+On a FoxESS H3 Smart or H3 Pro, an export no longer uses foxess_modbus' Force Discharge. Solar AI drives the inverter's remote control itself, as it does for a grid charge without PV since v1.37.0:
+
+- It raises the on-grid Min-SoC to the export floor first, then sets *Self Use* and, once the inverter reports it, writes the remote-control timeout, the export setpoint and remote enable (registers 46001–46004).
+- The setpoint is the export power cap, or the maximum of the Force Discharge power entity when the cap is 0. It is refreshed every tick, so a changed cap applies within one tick, and also on ticks with an unreliable SoC reading. The inverter stops at the raised Min-SoC, as under Force Discharge.
+- When the export ends, remote control is switched off before the next work mode. The timeout is three ticks, at least 60 s. If Solar AI stops refreshing, the inverter returns to Self Use, where foxess_modbus' Force Discharge returned to Feed-in First.
+- If remote control cannot be set up, Solar AI selects Force Discharge as before. Other inverters use Force Discharge.
+- The FoxESS work mode select shows *Self Use* while Solar AI drives remote control: during an export, and during a grid charge started without PV (v1.37.0). Automations that trigger on *Force Charge* or *Force Discharge* in that select no longer fire for those on an H3 Smart or H3 Pro. Solar AI's own operating mode sensor still shows the export or grid charge.
+
+Why: with grid charging and export under Solar AI's own remote control, the work modes that foxess_modbus emulates are no longer used on these models. foxess_modbus still provides the connection, the sensors and the register writes.
+
+---
+
+## [1.37.0] — 2026-12-08
+
+### Why: a flaw in foxess_modbus' Force Charge
+
+Solar AI selects Force Charge through the [foxess_modbus](https://github.com/nathanmarlor/foxess_modbus) integration. The H3 Smart and H3 Pro have no Force Charge work mode. foxess_modbus emulates it in `remote_control_manager.py` (`_update_charge`), checked against version 1.17.0b2:
+
+- It decides whether there is sun from string voltage: any PV string above 70 V (`_PV_VOLTAGE_THRESHOLD`) counts as sun. An H3 can report more than 70 V on a string at night with no production, so at night it takes the daylight branch.
+- In the daylight branch it reads the inverter's battery charge limit register (`pwr_limit_bat_up`). Below 50 W it switches remote control off and sets the work mode to Back-up, which holds the battery.
+- With both conditions, Force Charge shows as the active work mode while the battery takes 0 kW.
+
+Solar AI therefore drives remote control itself when PV produces nothing, so that it does not depend on the voltage test.
+
+### Added — grid charging through the inverter's remote control on H3 Smart and H3 Pro
+
+On a FoxESS H3 Smart or H3 Pro, a grid charge that starts while PV produces less than 0.1 kW no longer uses foxess_modbus' Force Charge. Solar AI drives the inverter's remote control itself:
+
+- It sets *Self Use* and, once the inverter reports it, writes the remote-control timeout, the import setpoint and remote enable (registers 46001–46004). The setpoint is refreshed every tick.
+- The setpoint is the Force Charge rate, capped to the main fuse headroom. It is 0 W when no headroom is left and at the maximum SoC, the lower of Solar AI's and the inverter's own Max SoC, because the inverter does not stop there under remote control.
+- When the grid charge ends, remote control is switched off before the next work mode. The timeout is three ticks, at least 60 s, so the inverter returns to Self Use if Solar AI stops refreshing.
+- The EV discharge lock (Full mode) is released only once remote control is on, and engaged again before it is switched off, or as soon as a refresh is older than the timeout.
+
+With PV production, with an unknown PV reading, and on other inverters, Solar AI selects Force Charge as before. A fixed import setpoint displaces PV; foxess_modbus' Force Charge adjusts the import to keep PV in use.
+
+### Added — grid-charge guard
+
+Solar AI checks that a grid charge it starts reaches the battery.
+
+- Five minutes into a Force Charge, with the battery below 0.1 kW and the SoC below max, it shows a persistent notification, *Solar AI: battery not charging*. The notification is removed when the battery starts charging.
+- On an H3 Smart or H3 Pro it then takes over once through remote control, as above, and the notification says so. If the takeover fails, Force Charge is selected again.
+- If the battery takes less than 0.1 kW five minutes into a charge under remote control, the notification says so.
+- No notification appears while the setpoint is too small to measure.
+
+---
+
 ## [1.36.0] — 2026-12-07
 
 ### Changed — Glass is the default card style

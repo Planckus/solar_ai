@@ -16,7 +16,9 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
+from . import charge_guard
 from .const import (
+    CHARGE_GUARD_NOTIFICATION_ID,
     CONF_CURRENCY,
     DEFAULT_CURRENCY,
     CALIBRATION_MAX_SAMPLES,
@@ -634,6 +636,18 @@ class BatteryArbitrageCoordinator(DataUpdateCoordinator):
         # can re-engage the lock before the inverter returns to Self Use.
         self._ev_lock_demand: bool = False
         self._force_charge_active: bool = False
+        # v1.37.0 — grid-charge guard (charge_guard.py). `_grid_charge_since`
+        # is when Solar AI last entered grid charging; `_charge_takeover_since`
+        # is set while Solar AI drives the inverter's remote control itself;
+        # `_charge_guard_notice` is the notification currently shown.
+        self._grid_charge_since: datetime | None = None
+        self._charge_takeover_since: datetime | None = None
+        self._charge_takeover_refreshed_at: datetime | None = None
+        self._charge_takeover_setpoint_kw: float = 0.0
+        self._charge_guard_notice: str | None = None
+        # v1.38.0 — Force Discharge through Solar AI's own remote control.
+        self._discharge_remote_since: datetime | None = None
+        self._discharge_remote_refreshed_at: datetime | None = None
         # ── Short-term solar correction (v0.28.6) ────────────────────────
         # Intra-hour Kalman-style residual: compare actual mean PV in each
         # closed 15-min slot against the Solcast forecast for that slot,
@@ -2116,8 +2130,12 @@ class BatteryArbitrageCoordinator(DataUpdateCoordinator):
 
         # ---- temperature learning (gated) ----
         if is_learning_tick and cell_temp_low is not None:
+            # v1.37.0 — a grid charge under Solar AI's own remote control runs
+            # with Self Use underneath; it measures the charge rate the same way.
             self._calibrate_charge_rate(
-                cell_temp_low, battery_charge_kw, battery_soc, work_mode_str,
+                cell_temp_low, battery_charge_kw, battery_soc,
+                WORK_MODE_FORCE_CHARGE if self._charge_takeover_since is not None
+                else work_mode_str,
                 throttled=self._charge_rate_throttled,
             )
         learned_charge_rate = self.get_current_charge_rate()
@@ -3303,6 +3321,10 @@ class BatteryArbitrageCoordinator(DataUpdateCoordinator):
         # exceed the breaker. Re-cap to current headroom each cycle.
         if self._enabled and soc_reliable:
             await self._maintain_charge_power(capped_charge_rate_kw, new_mode)
+            # v1.37.0 — a grid charge that does not reach the battery
+            await self._guard_grid_charge(
+                new_mode, battery_charge_kw, battery_soc, max_soc,
+                capped_charge_rate_kw, datetime.now(timezone.utc))
             # ---- export-floor hardware backstop (every tick — track a moving floor) ----
             # v0.75.6 — was previously only set once, at the transition into
             # EXPORTING. self._effective_floor_soc is recomputed every tick
@@ -3316,6 +3338,22 @@ class BatteryArbitrageCoordinator(DataUpdateCoordinator):
             # floor has genuinely risen since the last write.
             if new_mode == MODE_EXPORTING:
                 await self._apply_export_floor_min_soc(self._effective_floor_soc)
+                await self._discharge_remote_tick()
+        elif self._discharge_remote_since is not None and self._current_mode == MODE_EXPORTING:
+            # v1.38.0 — refreshed on every tick, as for a grid charge below.
+            await self._discharge_remote_tick()
+        elif self._charge_takeover_since is not None and self._current_mode == MODE_GRID_CHARGING:
+            # v1.37.0 — Solar AI's own remote control must be refreshed on every
+            # tick, or the inverter's timeout returns it to Self Use: also for a
+            # grid charge forced by the service while Solar AI is off, and on
+            # ticks with an unreliable SoC (the last setpoint is kept then).
+            try:
+                await self._charge_takeover_refresh(
+                    self._charge_setpoint_kw(capped_charge_rate_kw, battery_soc,
+                                             self._effective_max_soc(max_soc))
+                    if soc_reliable else self._charge_takeover_setpoint_kw)
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.warning("Grid charge: remote-control refresh failed: %s", err)
 
         # ---- PV-curtailment flag (v0.36.2) — read inverter reg 49251 every tick ----
         # The EV controller consumes this cached value to decide whether to
@@ -3758,25 +3796,43 @@ class BatteryArbitrageCoordinator(DataUpdateCoordinator):
         # v1.16.0 — leaving Force Charge: re-engage the EV battery lock before
         # the inverter changes mode, so there is no window in which the battery
         # can feed a FULL-mode car.
+        if new_mode != MODE_EXPORTING:
+            # v1.38.0 — hand remote control back before the next work mode.
+            await self._discharge_remote_release()
         if new_mode != MODE_GRID_CHARGING:
+            self._grid_charge_since = None
             self._force_charge_active = False
             if self._ev_lock_demand and not self._ev_battery_locked:
                 await self._set_battery_lock(True)
+            # v1.37.0 — hand remote control back before the next work mode,
+            # after the lock, so the battery is never unlocked in Self Use.
+            await self._charge_takeover_release()
 
         if new_mode == MODE_EXPORTING:
             # v0.47.6 — Force Discharge actively pushes the battery to the grid.
             # (The old "Feed-in First" only re-routes solar surplus and does not
             # discharge the battery at night, so arbitrage export never fired.)
-            await self._set_work_mode(WORK_MODE_FORCE_DISCHARGE)
+            # v0.65.0 — HARDWARE floor backstop: raise the on-grid Min-SoC to the
+            # export floor so Force Discharge physically stops at the floor even
+            # if a Solar AI tick stalls. Restored the moment we leave EXPORTING.
+            # v1.38.0 — raised before the discharge starts.
+            await self._apply_export_floor_min_soc(self._effective_floor_soc)
             # Set the discharge power: user export cap if configured, else 0 →
             # full rate (the entity's max). Always set it now that we Force
             # Discharge, so the inverter actually exports.
             max_export_kw = float(self._stored.get("max_export_kw", DEFAULT_MAX_EXPORT_KW))
             await self._set_discharge_power(max_export_kw)
-            # v0.65.0 — HARDWARE floor backstop: raise the on-grid Min-SoC to the
-            # export floor so Force Discharge physically stops at the floor even
-            # if a Solar AI tick stalls. Restored the moment we leave EXPORTING.
-            await self._apply_export_floor_min_soc(self._effective_floor_soc)
+            direct = False
+            if charge_guard.supports_remote_takeover(self._inverter_model()):
+                # v1.38.0 — on an H3 Smart or H3 Pro Solar AI drives the
+                # inverter's remote control itself instead of selecting
+                # foxess_modbus' Force Discharge: Self Use underneath, a
+                # positive (export) setpoint refreshed every tick. The inverter
+                # still stops at the on-grid Min-SoC raised above.
+                direct = await self._discharge_remote_start(
+                    self._discharge_kw(max_export_kw), datetime.now(timezone.utc))
+            if not direct:
+                await self._set_work_mode(WORK_MODE_FORCE_DISCHARGE)
             # v1.31.8 — no EVCC battery mode is sent here. When EVCC controls a
             # FoxESS battery, its "hold" switches remote control off, sets Self
             # Use and writes 0 A to Max Discharge Current, which cancels Force
@@ -3785,18 +3841,45 @@ class BatteryArbitrageCoordinator(DataUpdateCoordinator):
         elif new_mode == MODE_GRID_CHARGING:
             # Force Charge: inverter charges battery from grid at grid-headroom-capped rate
             await self._restore_export_min_soc()  # leaving export — give the house its SoC back
-            await self._set_work_mode(WORK_MODE_FORCE_CHARGE)
-            await self._set_charge_power(inverter_id, max_kw=capped_charge_rate_kw)
-            # v1.16.0 — the discharge lock also blocks Force Charge. Release it
-            # only after the inverter reports Force Charge (_set_work_mode logs
-            # and swallows write failures), so the battery is never unlocked
-            # in Self Use.
-            wm = self.hass.states.get(
-                self.config.get("foxess_work_mode_entity", "select.foxessmodbus_work_mode"))
-            if wm is not None and wm.state == WORK_MODE_FORCE_CHARGE:
-                self._force_charge_active = True
-                if self._ev_battery_locked:
-                    await self._set_battery_lock(False)
+            # v1.37.0 — every entry into grid charging is a fresh Force Charge
+            # attempt for the guard: a running takeover is handed back first.
+            await self._charge_takeover_release()
+            if self._charge_guard_notice is not None:
+                await self._charge_guard_dismiss()
+            now_utc = datetime.now(timezone.utc)
+            self._grid_charge_since = now_utc
+            direct = False
+            pv_kw = self._get_float_state(
+                self.config.get(CONF_FOXESS_PV_POWER_ENTITY, DEFAULT_FOXESS_PV_POWER), None)
+            if charge_guard.direct_charge_allowed(self._inverter_model(), pv_kw):
+                # v1.37.0 — on an H3 Smart or H3 Pro without PV production Solar
+                # AI drives the inverter's remote control itself instead of
+                # selecting foxess_modbus' Force Charge (see charge_guard.py),
+                # whose sun test reads string voltage and can take a night for
+                # day. With sun, Force Charge keeps PV in use. The lock is
+                # released only once remote control is on: the inverter then
+                # imports at the setpoint and the battery cannot feed the car.
+                await self._set_charge_power(inverter_id, max_kw=capped_charge_rate_kw)
+                direct = await self._charge_takeover_start(
+                    self._charge_setpoint_kw(capped_charge_rate_kw), now_utc, direct=True)
+                if direct:
+                    self._force_charge_active = True
+                    if self._ev_battery_locked:
+                        await self._set_battery_lock(False)
+                # Otherwise remote control could not be set up: Force Charge below.
+            if not direct:
+                await self._set_work_mode(WORK_MODE_FORCE_CHARGE)
+                await self._set_charge_power(inverter_id, max_kw=capped_charge_rate_kw)
+                # v1.16.0 — the discharge lock also blocks Force Charge. Release
+                # it only after the inverter reports Force Charge (_set_work_mode
+                # logs and swallows write failures), so the battery is never
+                # unlocked in Self Use.
+                wm = self.hass.states.get(
+                    self.config.get("foxess_work_mode_entity", "select.foxessmodbus_work_mode"))
+                if wm is not None and wm.state == WORK_MODE_FORCE_CHARGE:
+                    self._force_charge_active = True
+                    if self._ev_battery_locked:
+                        await self._set_battery_lock(False)
             # v1.31.8 — no EVCC battery mode is sent here either: EVCC's "hold"
             # on a FoxESS battery cancels Force Charge (see MODE_EXPORTING).
 
@@ -4000,13 +4083,18 @@ class BatteryArbitrageCoordinator(DataUpdateCoordinator):
         await self._set_charge_power(
             self.config.get("foxess_inverter_id", ""), max_kw=capped_charge_rate_kw)
 
-    async def _set_charge_power(self, inverter_id: str, max_kw: float = 0.0) -> None:
-        """Set the Force Charge power to the learned rate, capped to grid headroom."""
+    def _target_charge_kw(self, max_kw: float = 0.0) -> float:
+        """The learned charge rate, capped to grid headroom (`max_kw` > 0)."""
         rate_kw = self.get_current_charge_rate()
         if rate_kw <= 0:
             rate_kw = 1.0   # fallback if not yet calibrated
         if max_kw > 0:
             rate_kw = min(rate_kw, max_kw)
+        return rate_kw
+
+    async def _set_charge_power(self, inverter_id: str, max_kw: float = 0.0) -> None:
+        """Set the Force Charge power to the learned rate, capped to grid headroom."""
+        rate_kw = self._target_charge_kw(max_kw)
         if rate_kw < GRID_MIN_CHARGE_KW:
             _LOGGER.warning("Battery Arbitrage: charge rate %.2f kW below minimum — skipping", rate_kw)
             return
@@ -4027,6 +4115,348 @@ class BatteryArbitrageCoordinator(DataUpdateCoordinator):
             _LOGGER.debug("Battery Arbitrage: force charge power → %.3f kW", value)
         except Exception as err:
             _LOGGER.error("Failed to set force charge power: %s", err)
+
+    # ── v1.37.0 — grid-charge guard ──────────────────────────────────────
+
+    def _inverter_model(self) -> str | None:
+        """Model string of the configured FoxESS inverter device, if found.
+
+        `foxess_inverter_id` is a device id, or the inverter name found by the
+        setup wizard (e.g. "FoxessModbus"), which matches no device. The device
+        of the work mode select is the fallback; it belongs to the same
+        inverter."""
+        if self.hass is None:
+            return None
+        try:
+            from homeassistant.helpers import device_registry as dr  # noqa: PLC0415
+            from homeassistant.helpers import entity_registry as er  # noqa: PLC0415
+            reg = dr.async_get(self.hass)
+            inverter_id = self.config.get("foxess_inverter_id", "")
+            dev = reg.async_get(inverter_id) if inverter_id else None
+            if dev is None and inverter_id:
+                dev = next((d for d in reg.devices.values()
+                            if inverter_id in (d.name, d.name_by_user)), None)
+            if dev is None:
+                ent = er.async_get(self.hass).async_get(self.config.get(
+                    "foxess_work_mode_entity", "select.foxessmodbus_work_mode"))
+                if ent is not None and ent.device_id:
+                    dev = reg.async_get(ent.device_id)
+            model = dev.model if dev is not None else None
+            return model if isinstance(model, str) else None
+        except Exception:  # noqa: BLE001
+            return None
+
+    async def _write_inverter_registers(self, start: int, values: list[int]) -> None:
+        """Write holding registers through foxess_modbus; raises on failure."""
+        await self.hass.services.async_call(
+            "foxess_modbus", "write_registers",
+            {
+                "inverter": self.config.get("foxess_inverter_id", ""),
+                "start_address": start,
+                "values": ", ".join(str(int(v)) for v in values),
+            },
+            blocking=True,
+        )
+
+    def _charge_setpoint_kw(
+        self, capped_charge_rate_kw: float,
+        soc: float | None = None, max_soc: float | None = None,
+    ) -> float:
+        """Import setpoint (kW) for a grid charge under remote control.
+
+        0 at the maximum SoC: the inverter does not stop there under remote
+        control, so 0 W holds the battery. 0 without grid headroom: a cap of 0
+        means none is left, not "no cap" as for `_target_charge_kw`.
+        """
+        if capped_charge_rate_kw <= 0:
+            return 0.0
+        if soc is not None and max_soc is not None and soc >= max_soc:
+            return 0.0
+        return min(self._target_charge_kw(capped_charge_rate_kw), capped_charge_rate_kw)
+
+    def _effective_max_soc(self, max_soc: float) -> float:
+        """Solar AI's maximum SoC, or the inverter's own Max SoC if lower.
+
+        foxess_modbus' Force Charge stops at the inverter's Max SoC; under
+        Solar AI's own remote control the same limit applies here."""
+        st = self.hass.states.get(
+            self.config.get("foxess_max_soc_entity", "number.foxessmodbus_max_soc"))
+        try:
+            return min(float(max_soc), float(st.state)) if st is not None else float(max_soc)
+        except (TypeError, ValueError):
+            return float(max_soc)
+
+    def _battery_charge_holds(self) -> bool:
+        """True while a grid charge keeps the battery from feeding the car.
+
+        The EV controllers release the battery discharge lock while this holds.
+        Under Solar AI's own remote control it holds only while the setpoint is
+        being refreshed: once the inverter's remote-control timeout has run out
+        it is back in Self Use and the battery could feed the car."""
+        if not self._force_charge_active:
+            return False
+        if self._charge_takeover_since is None:
+            return True
+        refreshed = self._charge_takeover_refreshed_at
+        if refreshed is None:
+            return False
+        age = (datetime.now(timezone.utc) - refreshed).total_seconds()
+        return age < charge_guard.remote_timeout_s(self.update_interval.total_seconds())
+
+    async def _guard_grid_charge(
+        self,
+        mode: str,
+        charge_kw: float,
+        soc: float,
+        max_soc: float,
+        capped_charge_rate_kw: float,
+        now: datetime,
+    ) -> None:
+        """Refresh Solar AI's own remote control, and notice a grid charge that
+        does not reach the battery.
+
+        On an H3 Smart or H3 Pro Solar AI drives the inverter's remote control
+        itself from the start of the grid charge; it is refreshed here every
+        tick. Elsewhere, or if that could not be set up, Force Charge runs, and
+        five minutes into it with the battery below 0.1 kW and the SoC below max
+        Solar AI takes over once on a supported model, or notifies. Never raises.
+        """
+        try:
+            if mode != MODE_GRID_CHARGING or self._grid_charge_since is None:
+                return
+            max_soc = self._effective_max_soc(max_soc)
+            setpoint_kw = self._charge_setpoint_kw(capped_charge_rate_kw, soc, max_soc)
+            # A setpoint too small to measure is not a stall.
+            expect_charge = setpoint_kw >= GRID_MIN_CHARGE_KW
+
+            if self._charge_takeover_since is not None:
+                try:
+                    await self._charge_takeover_refresh(setpoint_kw)
+                except Exception as err:  # noqa: BLE001
+                    _LOGGER.warning("Grid charge: remote-control refresh failed: %s", err)
+                if (expect_charge
+                        and charge_guard.stall_detected(
+                            self._charge_takeover_since, now, charge_kw, soc, max_soc)
+                        and self._charge_guard_notice != "takeover_failed"):
+                    _LOGGER.warning(
+                        "Grid-charge guard: battery at %.2f kW under direct "
+                        "remote control", charge_kw)
+                    await self._charge_guard_notify("takeover_failed", self._msg(
+                        "The battery is not charging, although Solar AI drives the "
+                        "inverter's remote control directly. Check the inverter and "
+                        "the battery.",
+                        "Batteriet lader ikke, selv om Solar AI styrer inverterens "
+                        "fjernstyring direkte. Tjek inverteren og batteriet.",
+                    ))
+                elif (charge_guard.is_charging(charge_kw)
+                        and self._charge_guard_notice == "takeover_failed"):
+                    await self._charge_guard_dismiss()
+                return
+
+            if charge_guard.is_charging(charge_kw):
+                if self._charge_guard_notice == "stalled":
+                    await self._charge_guard_dismiss()
+                return
+            if not expect_charge or not charge_guard.stall_detected(
+                    self._grid_charge_since, now, charge_kw, soc, max_soc):
+                return
+            if self._charge_guard_notice == "stalled":
+                return      # already handled for this grid charge
+
+            minutes = int((now - self._grid_charge_since).total_seconds() // 60)
+            if charge_guard.supports_remote_takeover(self._inverter_model()):
+                if await self._charge_takeover_start(setpoint_kw, now):
+                    self._force_charge_active = True
+                    if self._ev_battery_locked:
+                        await self._set_battery_lock(False)
+                    await self._charge_guard_notify("takeover", self._msg(
+                        f"The battery did not charge with Force Charge ({charge_kw:.1f} kW "
+                        f"after {minutes} minutes). Solar AI now controls the charge "
+                        f"directly through the inverter's remote control, at "
+                        f"{setpoint_kw:.1f} kW.",
+                        f"Batteriet ladede ikke med Force Charge ({charge_kw:.1f} kW "
+                        f"efter {minutes} minutter). Solar AI styrer nu opladningen "
+                        f"direkte via inverterens fjernstyring, med {setpoint_kw:.1f} kW.",
+                    ))
+                    return
+                # The takeover selected Self Use before it failed: put Force
+                # Charge back, so the battery is not left discharging.
+                await self._set_work_mode(WORK_MODE_FORCE_CHARGE)
+            _LOGGER.warning(
+                "Grid-charge guard: battery at %.2f kW %d min into a grid charge",
+                charge_kw, minutes)
+            await self._charge_guard_notify("stalled", self._msg(
+                f"The battery is not charging. Solar AI started a grid charge "
+                f"{minutes} minutes ago, but the battery takes {charge_kw:.1f} kW. "
+                f"The inverter does not respond to Force Charge.",
+                f"Batteriet lader ikke. Solar AI startede en netopladning for "
+                f"{minutes} minutter siden, men batteriet modtager {charge_kw:.1f} kW. "
+                f"Inverteren reagerer ikke på Force Charge.",
+            ))
+        except Exception as err:  # noqa: BLE001 — must never break the tick
+            _LOGGER.warning("Grid-charge guard failed: %s", err)
+
+    async def _charge_takeover_start(
+        self, setpoint_kw: float, now: datetime, *, direct: bool = False,
+    ) -> bool:
+        """Switch to Self Use and drive the remote-control registers directly.
+
+        Self Use first: foxess_modbus then stops handling Force Charge, and it
+        is the mode the inverter returns to if the remote-control timeout runs
+        out because Solar AI stopped refreshing. Remote control is switched on
+        only once the inverter reports Self Use. `direct` is True at the start
+        of a grid charge, False for a takeover from a stalled Force Charge.
+        """
+        try:
+            await self._set_work_mode(WORK_MODE_SELF_USE)
+            wm = self.hass.states.get(
+                self.config.get("foxess_work_mode_entity", "select.foxessmodbus_work_mode"))
+            if wm is None or wm.state != WORK_MODE_SELF_USE:
+                raise RuntimeError(
+                    f"work mode is {wm.state if wm else 'unavailable'}, not Self Use")
+            # Set first, so a failure part-way still switches remote control off.
+            self._charge_takeover_since = now
+            await self._charge_takeover_refresh(setpoint_kw)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.error("Grid charge: remote-control takeover failed: %s", err)
+            await self._charge_takeover_release()
+            return False
+        if direct:
+            _LOGGER.info("Grid charge: remote control at %.2f kW", setpoint_kw)
+        else:
+            _LOGGER.warning(
+                "Grid-charge guard: battery not charging under Force Charge; Solar AI "
+                "drives remote control directly at %.2f kW", setpoint_kw)
+        return True
+
+    async def _charge_takeover_refresh(self, setpoint_kw: float) -> None:
+        """Write the timeout, the import setpoint and remote enable (every tick).
+
+        The setpoint goes before the enable, so a stale value from earlier
+        remote control is never live; the timeout is rewritten in case the
+        inverter restarted."""
+        await self._remote_write(charge_guard.import_setpoint_w(setpoint_kw))
+        self._charge_takeover_refreshed_at = datetime.now(timezone.utc)
+        self._charge_takeover_setpoint_kw = setpoint_kw
+
+    async def _remote_write(self, watts: int) -> None:
+        """Write the remote-control timeout, the active-power setpoint (W,
+        negative imports) and remote enable, in that order: the setpoint goes
+        before the enable, so a stale value is never live, and the timeout is
+        rewritten in case the inverter restarted."""
+        await self._write_inverter_registers(
+            charge_guard.REMOTE_TIMEOUT_REGISTER,
+            [charge_guard.remote_timeout_s(self.update_interval.total_seconds())])
+        await self._write_inverter_registers(
+            charge_guard.REMOTE_ACTIVE_POWER_REGISTER,
+            list(charge_guard.active_power_words(watts)))
+        await self._write_inverter_registers(charge_guard.REMOTE_ENABLE_REGISTER, [1])
+
+    # ── v1.38.0 — Force Discharge through remote control ─────────────────
+
+    def _discharge_kw(self, max_kw: float) -> float:
+        """Export rate (kW): the user's export cap, or the Force Discharge power
+        entity's maximum when the cap is 0, clamped to that maximum."""
+        entity = self.config.get("foxess_force_discharge_entity", FOXESS_FORCE_DISCHARGE_ENTITY)
+        st = self.hass.states.get(entity)
+        try:
+            ent_max = float(st.attributes.get("max", 10.0)) if st else 10.0
+        except (TypeError, ValueError):
+            ent_max = 10.0
+        return round(ent_max if max_kw <= 0 else max(0.0, min(float(max_kw), ent_max)), 3)
+
+    async def _discharge_remote_start(self, discharge_kw: float, now: datetime) -> bool:
+        """Switch to Self Use, then drive remote control with an export setpoint.
+
+        Self Use first: foxess_modbus then stops handling Force Discharge, and
+        it is the mode the inverter returns to if the remote-control timeout
+        runs out. Remote control is switched on only once the inverter reports
+        Self Use. False if it could not be set up; nothing is left enabled.
+        """
+        try:
+            await self._set_work_mode(WORK_MODE_SELF_USE)
+            wm = self.hass.states.get(
+                self.config.get("foxess_work_mode_entity", "select.foxessmodbus_work_mode"))
+            if wm is None or wm.state != WORK_MODE_SELF_USE:
+                raise RuntimeError(
+                    f"work mode is {wm.state if wm else 'unavailable'}, not Self Use")
+            # Set first, so a failure part-way still switches remote control off.
+            self._discharge_remote_since = now
+            await self._remote_write(charge_guard.export_setpoint_w(discharge_kw))
+            self._discharge_remote_refreshed_at = datetime.now(timezone.utc)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.error("Export: remote control could not be set up: %s", err)
+            await self._discharge_remote_release()
+            return False
+        _LOGGER.info("Export: remote control at %.2f kW", discharge_kw)
+        return True
+
+    async def _discharge_remote_tick(self) -> None:
+        """Refresh the export setpoint while Solar AI drives remote control.
+        Reads the export cap each time, so a change applies on the next tick.
+        Never raises."""
+        if self._discharge_remote_since is None:
+            return
+        max_export_kw = float(self._stored.get("max_export_kw", DEFAULT_MAX_EXPORT_KW))
+        try:
+            await self._remote_write(
+                charge_guard.export_setpoint_w(self._discharge_kw(max_export_kw)))
+            self._discharge_remote_refreshed_at = datetime.now(timezone.utc)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("Export: remote-control refresh failed: %s", err)
+
+    async def _discharge_remote_release(self) -> None:
+        """Switch remote control off again, if Solar AI switched it on for an export."""
+        if self._discharge_remote_since is None:
+            return
+        self._discharge_remote_since = None
+        self._discharge_remote_refreshed_at = None
+        try:
+            await self._write_inverter_registers(charge_guard.REMOTE_ENABLE_REGISTER, [0])
+            _LOGGER.info("Export: remote control released")
+        except Exception as err:  # noqa: BLE001
+            # The inverter's timeout ends it anyway and returns to Self Use.
+            _LOGGER.warning("Export: could not release remote control: %s", err)
+
+    async def _charge_takeover_release(self) -> None:
+        """Switch remote control off again, if Solar AI switched it on."""
+        if self._charge_takeover_since is None:
+            return
+        self._charge_takeover_since = None
+        self._charge_takeover_refreshed_at = None
+        try:
+            await self._write_inverter_registers(charge_guard.REMOTE_ENABLE_REGISTER, [0])
+            _LOGGER.info("Grid-charge guard: remote control released")
+        except Exception as err:  # noqa: BLE001
+            # The inverter's timeout ends it anyway and returns to Self Use.
+            _LOGGER.warning("Grid-charge guard: could not release remote control: %s", err)
+
+    async def _charge_guard_notify(self, kind: str, message: str) -> None:
+        self._charge_guard_notice = kind
+        try:
+            await self.hass.services.async_call(
+                "persistent_notification", "create",
+                {
+                    "title": self._msg("Solar AI: battery not charging",
+                                       "Solar AI: batteriet lader ikke"),
+                    "message": message,
+                    "notification_id": CHARGE_GUARD_NOTIFICATION_ID,
+                },
+                blocking=False,
+            )
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("Failed to send grid-charge guard notification: %s", err)
+
+    async def _charge_guard_dismiss(self) -> None:
+        self._charge_guard_notice = None
+        try:
+            await self.hass.services.async_call(
+                "persistent_notification", "dismiss",
+                {"notification_id": CHARGE_GUARD_NOTIFICATION_ID},
+                blocking=False,
+            )
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Failed to dismiss grid-charge guard notification: %s", err)
 
     async def _apply_export_floor_min_soc(self, floor_soc: float) -> None:
         """v0.65.0 — raise the FoxESS on-grid Min-SoC to the export floor while
@@ -6930,7 +7360,7 @@ class BatteryArbitrageCoordinator(DataUpdateCoordinator):
             self._ev_effective_mode == EV_MODE_FULL
             and ev_current_kw > EV_BATTERY_LOCK_POWER_THRESHOLD_KW
         )
-        want_lock = self._ev_lock_demand and not self._force_charge_active
+        want_lock = self._ev_lock_demand and not self._battery_charge_holds()
         if want_lock != self._ev_battery_locked:
             await self._set_battery_lock(want_lock)
 
@@ -7844,7 +8274,7 @@ class BatteryArbitrageCoordinator(DataUpdateCoordinator):
             effective_mode == EV_MODE_FULL
             and ev_current_kw > EV_BATTERY_LOCK_POWER_THRESHOLD_KW
         )
-        want_lock = self._ev_lock_demand and not self._force_charge_active
+        want_lock = self._ev_lock_demand and not self._battery_charge_holds()
         if want_lock != self._ev_battery_locked:
             await self._set_battery_lock(want_lock)
 

@@ -23,6 +23,7 @@ Every setup field, slider, and switch with its value range, effect, and when to 
   - [Notification events](#notification-events)
   - [Notification devices](#notification-devices)
 - [Card style (theme)](#card-style-theme)
+- [Grid-charge guard](#grid-charge-guard)
 - [Changing settings after install](#changing-settings-after-install)
 - [Storage layout](#storage-layout)
 
@@ -188,7 +189,7 @@ All number entities are editable from the *Indstillinger* tab. Changes apply on 
 
 - Range: 0–10 kW
 - Default: 0 (no cap)
-- Effect: maximum export power written to the inverter's Force Discharge register. 0 means use the inverter's own maximum.
+- Effect: maximum export power. On an H3 Smart or H3 Pro it is the export setpoint of Solar AI's own remote control, re-read every tick; on other inverters it is written to the Force Discharge power entity. 0 means use the inverter's own maximum.
 - Change it: if the contract limits export, or to throttle export within other constraints.
 
 #### Grid import limit — `grid_max_kw`
@@ -412,6 +413,12 @@ All Solar AI cards switch at once. Themes with their own colours do not change t
 ### Home Assistant theme: Solar AI Glass
 
 Solar AI registers a Home Assistant theme, *Solar AI Glass*, when it starts. It has the colours of the *Glass* card style and applies to the whole page: background, sidebar, header and dialogs. It needs no `configuration.yaml` change. Pick it under your profile, *Theme*, or set it as the default for all users with the action `frontend.set_theme`. It is declared for dark mode only (`modes: dark`), so Home Assistant shows it in dark mode and uses its dark palette for input fields. A theme with the same name in your own themes folder takes precedence, and `frontend.reload_themes` keeps the theme listed.
+
+---
+
+## Grid-charge guard
+
+No setting. On a FoxESS H3 Smart or H3 Pro, a grid charge that starts while PV produces less than 0.1 kW runs under Solar AI's own remote control (registers 46001–46004, Self Use underneath). Otherwise Solar AI selects Force Charge, and if the battery takes less than 0.1 kW five minutes in with the SoC below max, it shows the notification *Solar AI: battery not charging* and, on an H3 Smart or H3 Pro, takes over through remote control. The README section *Grid-charge guard* has the details.
 
 ---
 

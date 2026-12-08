@@ -49,3 +49,30 @@ def test_prices_page_starts_with_the_price_card():
                         and any(x.get("entity") == "sensor.solar_ai_24h_priskort"
                                 for x in c.get("series", []))]
         assert price_charts == [], lang
+
+
+def test_price_card_needs_no_entity_ids():
+    """v1.39.0 — entity and plan_entity are optional and resolved by translation key."""
+    js = _bundle()
+    card = js.split("class SolarAiPriceCard", 1)[1].split("customElements.define('solar-ai-price-card'", 1)[0]
+    assert "entity is required" not in card
+    assert "static getStubConfig() { return {}; }" in card
+    assert "resolveEntityId(hass, c.entity, 'sensor', 'price_forecast')" in card
+    assert "resolveEntityId(hass, c.plan_entity, 'sensor', 'todays_plan')" in card
+    # The render path reads the resolved ids, never the raw config.
+    render = card.split("_render() {", 1)[1]
+    assert "c.entity" not in render and "c.plan_entity" not in render
+    # The lookup keys are the ones the dashboard resolves the same sensors by.
+    entity_map = json.loads((BASE / "dashboards" / "entity_map.json").read_text(encoding="utf-8"))
+    for lang in ("da", "en"):
+        first = _prices_view(lang)[0]
+        assert entity_map[first["entity"]] == "price_forecast"
+        assert entity_map[first["plan_entity"]] == "todays_plan"
+
+
+def test_entity_lookup_matches_solar_ai_platform_and_domain():
+    js = _bundle()
+    fn = js.split("function solarAiEntityId(", 1)[1].split("\n  }\n", 1)[0]
+    assert "e.platform === 'battery_arbitrage'" in fn
+    assert "e.translation_key === key" in fn
+    assert "startsWith(domain + '.')" in fn
