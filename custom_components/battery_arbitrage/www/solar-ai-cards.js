@@ -117,6 +117,26 @@
     }[c]));
   }
 
+  // v1.39.0 — the entity id of one of Solar AI's own entities, found by its
+  // translation key in the entity registry. Entity ids depend on the language
+  // and device name the install was set up with; translation keys do not.
+  function solarAiEntityId(hass, domain, key) {
+    const reg = hass && hass.entities;
+    if (!reg) return null;
+    for (const e of Object.values(reg)) {
+      if (e && e.platform === 'battery_arbitrage' && e.translation_key === key
+          && String(e.entity_id).startsWith(domain + '.')) return e.entity_id;
+    }
+    return null;
+  }
+
+  // The configured entity when it exists, otherwise Solar AI's entity with that
+  // translation key, otherwise the configured id unchanged.
+  function resolveEntityId(hass, configured, domain, key) {
+    if (configured && hass && hass.states && hass.states[configured]) return configured;
+    return solarAiEntityId(hass, domain, key) || configured || null;
+  }
+
   // -------------------------------------------------- card style (v1.14.0)
   // "Native Solar AI", "Rounded theme" or (v1.33.0) a built-in theme with its
   // own colours, chosen via select.solar_ai_card_style
@@ -1228,14 +1248,35 @@
       this._pick = null;
     }
 
+    // entity and plan_entity are optional: without them, or when the given id
+    // does not exist, the card uses Solar AI's price forecast and plan sensors.
+    static getStubConfig() { return {}; }
+
     setConfig(config) {
       super.setConfig(config);
-      if (!config.entity) throw new Error('entity is required');
+      this._idsFor = null;
+    }
+
+    // Resolved once per registry and states snapshot that changes the answer.
+    _ids() {
+      const c = this._config;
+      const hass = this._hass;
+      const key = hass ? [hass.entities, !!(c.entity && hass.states[c.entity]),
+        !!(c.plan_entity && hass.states[c.plan_entity])] : null;
+      const f = this._idsFor;
+      if (!f || !key || f.key[0] !== key[0] || f.key[1] !== key[1] || f.key[2] !== key[2]) {
+        this._idsFor = {
+          key: key || [],
+          entity: resolveEntityId(hass, c.entity, 'sensor', 'price_forecast'),
+          plan: resolveEntityId(hass, c.plan_entity, 'sensor', 'todays_plan'),
+        };
+      }
+      return this._idsFor;
     }
 
     _watchedEntities() {
-      const c = this._config;
-      return [c.entity, c.plan_entity].filter(Boolean);
+      const ids = this._ids();
+      return [ids.entity, ids.plan].filter(Boolean);
     }
     // The bars start at the current hour, so a new hour must redraw even when
     // no entity changed.
@@ -1254,11 +1295,12 @@
       if (!hass) return;
       const side = this._side || (c.side === 'sell' ? 'sell' : 'buy');
       const other = side === 'buy' ? 'sell' : 'buy';
-      const unit = currency(hass, c.entity) || 'DKK';
-      const bars = priceBars(attr(hass, c.entity, c.path || 'slots', []), new Date(), c.x_field || 'iso');
+      const ids = this._ids();
+      const unit = currency(hass, ids.entity) || 'DKK';
+      const bars = priceBars(attr(hass, ids.entity, c.path || 'slots', []), new Date(), c.x_field || 'iso');
       if (this._pick && !bars.some((b) => b.key === this._pick)) this._pick = null;
 
-      const plan = c.plan_entity;
+      const plan = ids.plan;
       const hoursOf = (k) => new Set((attr(hass, plan, k, []) || []).map(Number));
       const planBuy = [hoursOf('charge_hours_today'), hoursOf('charge_hours_tomorrow')];
       const planSell = [hoursOf('export_hours_today'), hoursOf('export_hours_tomorrow')];

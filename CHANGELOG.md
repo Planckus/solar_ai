@@ -9,6 +9,19 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [1.39.0] — 2026-12-08
+
+### Added — the Prices card finds its own sensors
+
+The Prices card (`solar-ai-price-card`) no longer needs entity ids:
+
+- `entity` and `plan_entity` are optional. When one is missing, or names an entity that does not exist on the install, the card uses Solar AI's sensor with the translation key `price_forecast` or `todays_plan`, found in Home Assistant's entity registry. An id that exists is used as written.
+- Adding *Solar AI Prices* from the card picker gives a working card. Before, the card stopped with "entity is required".
+
+Why: entity ids depend on the language and device name an install was set up with, so the ids in the bundled dashboard do not exist on every install. The dashboard rewrites them when the integration creates it, but a card written by hand on another dashboard showed "No price data yet" with ids from another install.
+
+---
+
 ## [1.38.0] — 2026-12-08
 
 ### Changed — export through the inverter's remote control on H3 Smart and H3 Pro

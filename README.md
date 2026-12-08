@@ -59,7 +59,7 @@ Solar AI tunes itself to your specific system instead of running on fixed assump
 ### Safe and transparent
 
 - **Respects your main fuse.** Total grid draw (house + battery + EV) is held under your breaker rating, so charging never trips the main.
-- **Checks that a grid charge reaches the battery.** On a FoxESS H3 Smart or H3 Pro, a grid charge without PV production runs under Solar AI's own control of the inverter's remote control. Any other grid charge that still takes less than 0.1 kW after five minutes gets a notification, and on those models Solar AI takes over. See [Grid-charge guard](#grid-charge-guard).
+- **Checks that a grid charge reaches the battery.** On a FoxESS H3 Smart or H3 Pro, a grid charge without PV production runs under Solar AI's own remote control. Any other grid charge that still takes less than 0.1 kW after five minutes gets a notification, and on those models Solar AI takes over. See [Grid-charge guard](#grid-charge-guard).
 - **Protects the battery.** It accounts for cycle wear and temperature and keeps a health floor, so chasing a few øre never costs you battery life.
 - **Watches its own models.** A **Model health** sensor flags any learned value that has drifted, pinned at a safety limit, or whose predictions have gone persistently wrong — and resets a clearly-broken learner on its own — so a silent model error surfaces instead of quietly skewing decisions. Learned values are also clamped to safe bands so none can ever run away.
 - **Show, then trust.** Run it in monitoring mode first — it shows exactly what it *would* do on a built-in dashboard (prices, the plan, battery, EV, earnings and history) — and hand over control only when you're satisfied.
@@ -401,6 +401,12 @@ For installs on a Raspberry Pi / SD card, also enable the [disk-space alarm](#di
 ---
 
 ## Recent releases
+
+### v1.39.0 — Prices card finds its own sensors
+
+Per-version detail is in the [CHANGELOG](CHANGELOG.md).
+
+- **Prices card without entity ids:** the Prices card finds Solar AI's buy-price forecast and plan sensors by translation key when `entity` or `plan_entity` is missing or does not exist on the install. `type: custom:solar-ai-price-card` is enough on your own dashboard, and adding *Solar AI Prices* from the card picker gives a working card. See [Dashboard cards](#dashboard-cards-no-hacs-install-needed).
 
 ### v1.38.0 — export through remote control
 
@@ -1453,6 +1459,14 @@ If the tomorrow field is left blank, the optimiser plans against a 24-h horizon 
 As of v0.74.0, the dashboard is entirely first-party: every card it uses (`solar-ai-status-card`, `solar-ai-mode-picker-card`, `solar-ai-chart-card`, `solar-ai-grid-card`, `solar-ai-nav-card`, `solar-ai-view-card`) ships inside the integration itself and registers automatically at startup — no Mushroom, ApexCharts Card, Power Flow Card Plus, card-mod, or button-card required, and no separate frontend resource to add by hand. Native Home Assistant cards (`entities`, `markdown`, `history-graph`, etc.) are used unchanged everywhere they're a good fit.
 
 If a card ever shows "Custom element doesn't exist", restart Home Assistant once (this re-runs the auto-registration) and hard-refresh the browser.
+
+**Prices card on your own dashboard (v1.39.0).** The Prices card (`solar-ai-price-card`) finds Solar AI's buy-price forecast and plan sensors itself, so it needs no entity ids:
+
+```yaml
+type: custom:solar-ai-price-card
+```
+
+Adding *Solar AI Prices* from the card picker gives the same. `entity` and `plan_entity` are optional. When one is set and exists, the card uses it. When it is missing or does not exist on your install, the card looks the sensor up by its translation key, as the dashboard does on creation (see [Dashboard entity ids](#dashboard-entity-ids)).
 
 ### FoxESS Modbus entity IDs
 
