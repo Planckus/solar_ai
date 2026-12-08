@@ -90,7 +90,7 @@ class TestPeriodSummary:
         assert (s["period_start"], s["period_end"]) == ("2026-12-02", "2026-12-03")
         assert s["period_import_kwh"] == 20.0 and s["period_import_cost"] == 50.0
         assert s["period_export_kwh"] == 9.0 and s["period_export_income"] == 16.0
-        assert s["period_net"] == -34.0
+        assert s["period_net"] == 34.0              # bought minus sold, as on the bill
         assert s["period_import_avg_price"] == 2.5
         assert s["period_days"] == 2
 

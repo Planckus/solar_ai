@@ -9,6 +9,39 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [1.40.0] — 2026-12-08
+
+### Changed — the period report's solar saving
+
+*Saved* under *Solar* in the period report is now what the solar saved:
+
+- Solar used by the house or the battery counts at the buy price, and solar sold counts at the sell price, each at the price of the quarter hour it was produced in. The inverter's solar, house load and export counters are read every 5 minutes and summed per quarter hour; each quarter is split and valued when it ends, so today's figure lags by up to 15 minutes. Summing per quarter keeps the counters' coarse steps (one decimal) from skewing the split.
+- Solar covers the house load first, including a charging car. The surplus is sold, up to the export; surplus that is not sold went to the battery. Export beyond the surplus is battery energy. Without a house load counter, or for a quarter where it gave no reading, export counts as solar first.
+- Grid charging is not part of it.
+- Days before this version, and the hours of the upgrade day before the first count, are filled in from Home Assistant's hourly statistics: the change of the solar, house load and export counters, and the mean of Solar AI's buy price and export price sensors. Each day is tried once. The upgrade day's whole hours are added at once, and the hour holding the upgrade when its statistics are compiled, shortly after it ends. A day with an hour missing from those statistics is kept as incomplete. The figure shows what is counted so far, and the card notes how many days are missing or incomplete.
+- Without a solar counter the figure shows a dash.
+- The period summary sensor has the new attributes `solar_saving` and `solar_saving_days_without_data`.
+
+Why: the figure was the whole system's saving, the house's cost from the grid minus bought plus sold. On a day with grid charging it subtracted the cost of energy that was still in the battery, so the solar looked as if it had saved little. The `saving` attribute still holds that figure, the same as *Total savings in range*, but the card no longer shows it.
+
+### Changed — grid net as on the electricity bill
+
+The grid net in the period report is bought minus sold, as on the electricity bill. A positive figure is shown in red, a negative one in green. The state of the period summary sensor (`sensor.solar_ai_periodeoversigt`) is now bought minus sold as well; it was sold minus bought. Automations or graphs that read it see the sign change.
+
+### Changed — negative prices keep their sign
+
+Grid import, export, battery trades and the solar saving use the price with its sign, as on the bill: energy bought at a negative price is income, and energy sold at a negative price is a cost. Before, a price at or below zero counted as zero. The export price used here is the one before the floor at zero that the export price sensor shows. The baseline house cost behind *Total savings in range* and the car's grid cost follow the same rule.
+
+### Fixed — grid amounts at the price of each quarter hour
+
+Grid import, export and solar production are read from the inverter's lifetime counters every 5 minutes. Each step was priced at the price in force when it was read, so the minutes before a quarter-hour boundary got the next quarter's price, and the first reading after midnight booked the whole step on the new day. A step is now split at the boundary by time: the part before it is priced at the previous quarter's price, and across midnight it is booked on the day before. The error grew with the load around a price change, such as a charging car.
+
+### Fixed — counters that step backwards
+
+After a lost Modbus connection the inverter can restore an older value of its lifetime counters and count on from there. That step counted as zero, so the energy of those 5 minutes was lost. The step is now estimated from the power reading over the interval (grid import, export, solar, house load or battery power), and counting goes on from the lower value.
+
+---
+
 ## [1.39.0] — 2026-12-08
 
 ### Added — the Prices card finds its own sensors

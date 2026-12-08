@@ -1079,8 +1079,8 @@ class BatteryArbitrageSensor(CoordinatorEntity[BatteryArbitrageCoordinator], Sen
         return fn(self.coordinator.data)
 
 
-# v1.35.0 — period report for the Logs page. State = net grid balance for the
-# chosen period (export income − import cost).
+# v1.35.0 — period report for the Logs page. State = net grid total for the
+# chosen period as on the electricity bill (v1.40.0: import cost − export income).
 PERIOD_SUMMARY_SENSOR = BatteryArbitrageSensorDescription(
     key="period_summary",
     translation_key="period_summary",
