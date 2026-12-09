@@ -1119,6 +1119,8 @@ SOLAR_TOTAL_SUFFIX = "_solar_energy_total"
 FOXESS_GRID_IMPORT_TOTAL = "sensor.foxessmodbus_grid_consumption_energy_total"
 FOXESS_GRID_EXPORT_TOTAL = "sensor.foxessmodbus_feed_in_energy_total"
 FOXESS_SOLAR_TOTAL = "sensor.foxessmodbus_solar_energy_total"
+LOAD_TOTAL_SUFFIX = "_load_power_total"   # v1.40.0 — lifetime house load energy (kWh)
+FOXESS_LOAD_TOTAL = "sensor.foxessmodbus_load_power_total"
 COUNTER_MAX_STEP_KWH = 50.0   # a larger step between two ticks is not trusted
 COUNTER_MAX_GAP_S = 3600      # nor a step across a gap longer than this
 

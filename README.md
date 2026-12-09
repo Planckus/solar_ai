@@ -402,6 +402,16 @@ For installs on a Raspberry Pi / SD card, also enable the [disk-space alarm](#di
 
 ## Recent releases
 
+### v1.40.0 — solar saving at the quarter hour's price, grid net as on the bill
+
+Per-version detail is in the [CHANGELOG](CHANGELOG.md).
+
+- **Solar saving:** *Saved* in the period report is now what the solar saved: solar used by the house and the battery at the buy price, plus solar sold at the sell price, each at the price of the quarter hour it was produced in. Grid charging is not part of it. Earlier days are filled in from Home Assistant's statistics. See [Period report](#period-report).
+- **Grid net as on the bill:** the period report's grid net, and the state of the period summary sensor, is bought minus sold.
+- **Negative prices keep their sign:** energy bought at a negative price is income, energy sold at a negative price is a cost.
+- **Counters that step backwards:** the step is estimated from the power reading instead of counting as zero.
+- **Priced per quarter hour:** a counter step across a quarter-hour boundary is priced on each side at that quarter's price, and a step across midnight is split between the two days.
+
 ### v1.39.0 — Prices card finds its own sensors
 
 Per-version detail is in the [CHANGELOG](CHANGELOG.md).
@@ -1325,12 +1335,22 @@ The Logs page starts with *Bought and sold in the period* (*Køb og salg i perio
 
 | Section | Content |
 |---|---|
-| Grid | Bought (import cost, kWh, average price), sold (export income, kWh, average price) and the net total: sold minus bought |
-| Solar | Solar production in kWh, and what solar and battery saved: the house's cost bought from the grid, minus bought, plus sold (the same figure as *Total savings in range*) |
+| Grid | Bought (import cost, kWh, average price), sold (export income, kWh, average price) and the net total as on the electricity bill: bought minus sold |
+| Solar | Solar production in kWh, and what the solar saved: solar used by the house and the battery at the buy price, plus solar sold at the sell price, each at the price when it was produced. Grid charging is not part of it |
 | Battery trades | The grid charges and battery sales Solar AI made: count, kWh and amount for each, and the net |
 | Trades | Each grid charge and battery sale with date, time, kWh, price and amount, newest first |
 
-Buttons set the period to today, this week, this month, last month or this year; the *Period from* and *Period to* dates (`date.solar_ai_besparelsesperiode_fra` / `_til`) set any other period. The same dates bound *Total savings in range* on the History page. The figures come from `sensor.solar_ai_periodeoversigt` (*Period summary*): its state is the net grid total, and the attributes hold the rest.
+Buttons set the period to today, this week, this month, last month or this year; the *Period from* and *Period to* dates (`date.solar_ai_besparelsesperiode_fra` / `_til`) set any other period. The same dates bound *Total savings in range* on the History page. The figures come from `sensor.solar_ai_periodeoversigt` (*Period summary*): its state is the net grid total as bought minus sold (until v1.40.0 it was sold minus bought), and the attributes hold the rest, including `solar_saving`. The `saving` attribute keeps the figure of *Total savings in range*, which the card no longer shows.
+
+The solar saving comes from the inverter's solar, house load and export counters, read every 5 minutes and summed per quarter hour. When a quarter ends, its solar is split and valued at that quarter's buy and sell price, so today's figure lags by up to 15 minutes. Solar covers the house load first, including a charging car. The surplus is sold, up to the export; surplus that is not sold went to the battery. Export beyond the surplus is battery energy. Without a house load counter, or for a quarter where it gave no reading, export counts as solar first. Without a solar counter the figure shows a dash.
+
+Days before v1.40.0, and the hours of the upgrade day before the first count, are filled in from Home Assistant's hourly statistics of the three counters and of Solar AI's buy price and export price sensors, split and valued per hour. Each day is tried once. The upgrade day's whole hours are added at once, and the hour holding the upgrade when its statistics are compiled, shortly after it ends. A day with an hour missing from those statistics is kept as incomplete. The figure shows what is counted so far, and the card says how many days of the period are missing or incomplete.
+
+Grid import and export are priced per counter step. A step across a quarter-hour boundary is split by time: the part before it at the previous quarter's price, the rest at the current one. A step across midnight is split between the two days the same way.
+
+Prices keep their sign, as on the bill: energy bought at a negative price is income, and energy sold at a negative price is a cost. The export price used is the one before the floor at zero. Days filled in from statistics use the export price sensor, which is floored at zero, so solar sold in an hour with a negative export price counts as zero there.
+
+When a counter steps backwards (the inverter restored an older value, for example after a lost Modbus connection), the energy of that step is estimated from the power reading over the interval, and counting goes on from the lower value.
 
 kWh come from the inverter's lifetime grid and solar counters. Days recorded before v1.35.0 get their kWh from Home Assistant's long-term statistics of those counters at start-up; a day without statistics counts towards the amounts but not the kWh, and the card says how many such days the period has. Battery trades from v1.35.0 on take their kWh from the battery's charge and discharge counters, priced every 5 minutes; older trades keep the estimate from the change in state of charge.
 

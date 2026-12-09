@@ -1507,9 +1507,11 @@
       newest: (n, total) => `The newest ${n} of ${total} trades are listed.`,
       missing_kwh: (n) => `kWh are missing for ${n} day(s) recorded before they were kept; the amounts include them.`,
       net_hint: 'Sold minus bought.',
+      grid_net_hint: 'Bought minus sold.',
       solar: 'Solar', produced: 'Produced', saving: 'Saved',
-      saving_hint: 'Solar and battery: what the house would have cost from the grid, minus bought, plus sold.',
+      saving_hint: 'Solar used by the house and battery at the buy price, plus solar sold at the sell price, at the price when it was produced.',
       missing_solar: (n) => `Solar kWh are missing for ${n} day(s).`,
+      missing_saving: (n) => `The solar saving is missing for ${n} day(s).`,
     },
     da: {
       presets: { today: 'I dag', this_week: 'Denne uge', this_month: 'Denne måned', last_month: 'Sidste måned', this_year: 'I år' },
@@ -1521,9 +1523,11 @@
       newest: (n, total) => `De nyeste ${n} af ${total} handler vises.`,
       missing_kwh: (n) => `kWh mangler for ${n} dag(e) registreret før de blev gemt; beløbene er med.`,
       net_hint: 'Solgt minus købt.',
+      grid_net_hint: 'Købt minus solgt.',
       solar: 'Sol', produced: 'Produceret', saving: 'Sparet',
-      saving_hint: 'Sol og batteri: hvad huset ville have kostet fra nettet, minus købt, plus solgt.',
+      saving_hint: 'Sol brugt af huset og batteriet til købsprisen plus sol solgt til salgsprisen, til prisen da den blev produceret.',
       missing_solar: (n) => `Sol-kWh mangler for ${n} dag(e).`,
+      missing_saving: (n) => `Solens besparelse mangler for ${n} dag(e).`,
     },
   };
   function plt(hass, key, ...args) {
@@ -1595,15 +1599,19 @@
         return `<button class="sa-chip${on ? ' on' : ''}" data-preset="${p}">${escapeHtml(plt(hass, 'presets')[p])}</button>`;
       }).join('');
 
-      const net = Number(a('net', state(hass, c.entity)));
-      const netColor = net >= 0 ? 'var(--success-color, #43a047)' : 'var(--error-color, #db4437)';
+      // v1.40.0 — grid net as on the electricity bill: bought minus sold.
+      // A missing attribute (sensor unavailable) is NaN, shown as '–'.
+      const num = (k) => { const v = a(k, null); return v === null || v === undefined || v === '' ? NaN : Number(v); };
+      const net = num('import_cost') - num('export_income');
+      const netColor = !Number.isFinite(net) ? '' : net > 0 ? 'var(--error-color, #db4437)' : 'var(--success-color, #43a047)';
       const bNet = Number(a('battery_net', 0));
       const bColor = bNet >= 0 ? 'var(--success-color, #43a047)' : 'var(--error-color, #db4437)';
       const missing = Number(a('days_without_kwh', 0));
       const noKwh = missing > 0 && missing >= Number(a('days', 0));
       const gridKwh = (v) => (noKwh ? '– kWh' : kwh(v));
       const solarMissing = Number(a('solar_days_without_kwh', 0));
-      const savingV = Number(a('saving', NaN));
+      const savingV = num('solar_saving');
+      const savingMissing = Number(a('solar_saving_days_without_data', 0));
       const savingColor = Number.isFinite(savingV) && savingV >= 0 ? 'var(--success-color, #43a047)' : '';
 
       const tile = (label, value, sub, color) => `
@@ -1651,16 +1659,17 @@
           <div class="sa-ptiles">
             ${tile(plt(hass, 'bought'), money(a('import_cost')), `${gridKwh(a('import_kwh'))}<br>${perKwh(a('import_avg_price'))}`)}
             ${tile(plt(hass, 'sold'), money(a('export_income')), `${gridKwh(a('export_kwh'))}<br>${perKwh(a('export_avg_price'))}`)}
-            ${tile(plt(hass, 'net'), money(net), escapeHtml(plt(hass, 'net_hint')), netColor)}
+            ${tile(plt(hass, 'net'), money(net), escapeHtml(plt(hass, 'grid_net_hint')), netColor)}
           </div>
           ${missing > 0 ? `<div class="sa-note muted">${escapeHtml(plt(hass, 'missing_kwh', missing))}</div>` : ''}
 
           <div class="sa-sec">${escapeHtml(plt(hass, 'solar'))}</div>
           <div class="sa-ptiles two">
             ${tile(plt(hass, 'produced'), solarMissing >= Number(a('days', 0)) && solarMissing > 0 ? '– kWh' : kwh(a('solar_kwh')), '')}
-            ${tile(plt(hass, 'saving'), money(a('saving')), escapeHtml(plt(hass, 'saving_hint')), savingColor)}
+            ${tile(plt(hass, 'saving'), money(savingV), escapeHtml(plt(hass, 'saving_hint')), savingColor)}
           </div>
           ${solarMissing > 0 ? `<div class="sa-note muted">${escapeHtml(plt(hass, 'missing_solar', solarMissing))}</div>` : ''}
+          ${savingMissing > 0 ? `<div class="sa-note muted">${escapeHtml(plt(hass, 'missing_saving', savingMissing))}</div>` : ''}
 
           <div class="sa-sec">${escapeHtml(plt(hass, 'battery'))}</div>
           <div class="sa-ptiles">
