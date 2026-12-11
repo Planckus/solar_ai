@@ -9,6 +9,20 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [1.40.1] — 2026-12-11
+
+### Fixed — PV mode charged the car from the house battery after leaving Full
+
+On the FoxESS Modbus charger, switching from Full to PV with no solar surplus stopped the car and then restarted it at the three-phase minimum from the house battery. Full runs on three phases, and the phase stays at three for the downshift dwell after the switch. The three-phase dip hold skipped only the first tick after a mode change; on the next tick it saw three phases and a zero target, took it for a passing cloud, and started the charger again. The dip-bridge timer would end it after its hold time.
+
+The dip hold now applies only to a session that is already charging. It keeps a running session through a cloud dip as before, and it no longer starts a stopped charger.
+
+### Changed — supported inverters
+
+The tested H3-10.0-Smart row lists firmware Master 1.54, Manager 1.36.
+
+---
+
 ## [1.40.0] — 2026-12-08
 
 ### Changed — the period report's solar saving

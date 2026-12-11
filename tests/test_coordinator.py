@@ -8,6 +8,7 @@ import pytest
 
 from custom_components.battery_arbitrage.coordinator import (
     BatteryArbitrageCoordinator,
+    _brief_dip_hold_applies,
     _forecast_slots,
     _forecast_values,
     _rolling_mean,
@@ -1857,3 +1858,25 @@ class TestSolarForecastRestore:
             c = self._coord(data, iso)
             c._restore_solar_forecast(self.NOW)
             assert c._cached_solar_rates == {}
+
+
+class TestBriefDipHold:
+    """v1.40.1 — the three-phase brief-dip hold never starts a stopped charger."""
+
+    def test_holds_a_charging_session_through_a_dip(self):
+        assert _brief_dip_hold_applies(3, 0, 6, False, False)
+
+    def test_does_not_restart_a_stopped_charger(self):
+        # Full -> PV with no sun: the first tick stopped the car, the phase is
+        # still 3 for the downshift dwell. The next tick must not restart it.
+        assert not _brief_dip_hold_applies(3, 0, 0, False, False)
+
+    def test_skipped_on_the_mode_change_tick(self):
+        assert not _brief_dip_hold_applies(3, 0, 16, True, False)
+
+    def test_skipped_while_battery_has_priority(self):
+        assert not _brief_dip_hold_applies(3, 0, 6, False, True)
+
+    def test_single_phase_or_positive_target_is_not_held(self):
+        assert not _brief_dip_hold_applies(1, 0, 6, False, False)
+        assert not _brief_dip_hold_applies(3, 8, 6, False, False)
