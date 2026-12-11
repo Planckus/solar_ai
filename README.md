@@ -13,7 +13,7 @@ Solar AI controls the battery through the [FoxESS Modbus](https://github.com/nat
 
 | Status | Brand | Model | Connection | Firmware | Verified with | Notes |
 |---|---|---|---|---|---|---|
-| Tested | FoxESS | H3-10.0-Smart | Modbus TCP over LAN, via the FoxESS Modbus integration | Master 1.49, Manager 1.31 | v1.24.0 | Maintainer's system. All features, including the PV-curtailment flag (register 49251) used to send otherwise throttled solar to the car. |
+| Tested | FoxESS | H3-10.0-Smart | Modbus TCP over LAN, via the FoxESS Modbus integration | Master 1.54, Manager 1.36 | v1.24.0 | Maintainer's system. All features, including the PV-curtailment flag (register 49251) used to send otherwise throttled solar to the car. |
 | Supported | FoxESS | H3 Smart series (all H3-xx-Smart sizes) | Modbus TCP over LAN, via the FoxESS Modbus integration | — | v1.24.0 | Same platform as the tested H3-10.0-Smart; the sizes differ in power rating only. |
 | Untested | FoxESS | H1 (incl. AC1, AIO-H1, G2), AC3, AIO-H3, H3 Pro, P1, KH | Modbus TCP or RS485, via the FoxESS Modbus integration with write access | — | — | Expected to work when the integration exposes work mode, force charge / discharge power and min SoC. The PV-curtailment flag is read from an H3 register and may be unavailable on other models. Reports welcome as GitHub issues. |
 | Untested | Rebranded FoxESS | Kuara H3, Sonnenkraft SK-HWR, STAR, Solavita SP, a-TroniX AX | Via the FoxESS Modbus integration with write access | — | — | Listed as supported by the FoxESS Modbus integration. Same conditions as the FoxESS row above. |
@@ -402,9 +402,14 @@ For installs on a Raspberry Pi / SD card, also enable the [disk-space alarm](#di
 
 ## Recent releases
 
-### v1.40.0 — solar saving at the quarter hour's price, grid net as on the bill
+### v1.40.1 — PV mode no longer charges the car from the house battery after Full
 
 Per-version detail is in the [CHANGELOG](CHANGELOG.md).
+
+- **Fixed:** on the FoxESS Modbus charger, switching from Full to PV with no solar surplus restarted the car at the three-phase minimum from the house battery. The three-phase dip hold now applies only to a session that is already charging.
+- **Supported inverters:** the tested H3-10.0-Smart row lists firmware Master 1.54, Manager 1.36.
+
+### v1.40.0 — solar saving at the quarter hour's price, grid net as on the bill
 
 - **Solar saving:** *Saved* in the period report is now what the solar saved: solar used by the house and the battery at the buy price, plus solar sold at the sell price, each at the price of the quarter hour it was produced in. Grid charging is not part of it. Earlier days are filled in from Home Assistant's statistics. See [Period report](#period-report).
 - **Grid net as on the bill:** the period report's grid net, and the state of the period summary sensor, is bought minus sold.

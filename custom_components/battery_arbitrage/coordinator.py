@@ -8551,9 +8551,14 @@ class BatteryArbitrageCoordinator(DataUpdateCoordinator):
         # dip. Observed live: on the first tick after a restart the controller
         # upshifted to three phases, the gate zeroed the target because the
         # battery was below the threshold, and the hold started the car anyway.
-        if (PHASES == 3 and target_amps == 0
-                and not self._ev_mode_change_pending
-                and not self._ev_battery_priority_hold):
+        # v1.40.1 — only hold a session that is already charging. After a
+        # switch from Full to PV the phase stays at 3 for the downshift dwell,
+        # so the one-tick mode-change skip above was not enough: the first tick
+        # stopped the car, and the next tick restarted it at the three-phase
+        # minimum from the house battery with no solar at all.
+        if _brief_dip_hold_applies(
+                PHASES, target_amps, self._ev_last_amps,
+                self._ev_mode_change_pending, self._ev_battery_priority_hold):
             target_amps = min_amps_sel
             reason = self._msg(
                 f"PV: surplus {available_kw:.1f} kW < 3φ floor — "
@@ -12415,6 +12420,20 @@ class BatteryArbitrageCoordinator(DataUpdateCoordinator):
 # ------------------------------------------------------------------ #
 # Module-level pure functions (easy to unit test)                     #
 # ------------------------------------------------------------------ #
+
+def _brief_dip_hold_applies(
+    phases: int, target_amps: float, last_amps: float,
+    mode_change_pending: bool, battery_priority_hold: bool,
+) -> bool:
+    """Whether a zero target on three phases is held at the three-phase minimum.
+
+    The hold rides out a passing cloud inside a session that is already
+    charging. It never starts a stopped charger: with `last_amps` at 0 there is
+    no session to keep, and holding would charge the car from the house battery.
+    """
+    return (phases == 3 and target_amps == 0 and last_amps > 0
+            and not mode_change_pending and not battery_priority_hold)
+
 
 def _temp_bucket(temp_c: float) -> str | None:
     for key, min_c, max_c, _ in TEMP_BUCKETS:
