@@ -9,6 +9,7 @@ import pytest
 from custom_components.battery_arbitrage.coordinator import (
     BatteryArbitrageCoordinator,
     _brief_dip_hold_applies,
+    _ev_soc_input,
     _forecast_slots,
     _forecast_values,
     _rolling_mean,
@@ -1880,3 +1881,16 @@ class TestBriefDipHold:
     def test_single_phase_or_positive_target_is_not_held(self):
         assert not _brief_dip_hold_applies(1, 0, 6, False, False)
         assert not _brief_dip_hold_applies(3, 8, 6, False, False)
+
+
+class TestEvSocInput:
+    """v1.40.2 — the EV controller never acts on a SoC dropout read as 0 %."""
+
+    def test_valid_read_passes_through(self):
+        assert _ev_soc_input(60.0, True, 59.0) == 60.0
+
+    def test_dropout_uses_last_valid_reading(self):
+        assert _ev_soc_input(0.0, False, 60.0) == 60.0
+
+    def test_dropout_without_earlier_reading_passes_through(self):
+        assert _ev_soc_input(0.0, False, None) == 0.0

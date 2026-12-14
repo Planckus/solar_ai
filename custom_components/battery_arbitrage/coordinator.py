@@ -579,6 +579,9 @@ class BatteryArbitrageCoordinator(DataUpdateCoordinator):
         # v1.17.2 — set while the battery-first gate is holding the car at 0 A,
         # so the 3-phase dip hold can tell that zero apart from a cloud dip.
         self._ev_battery_priority_hold: bool = False
+        # v1.40.2 — last SoC read that was above 0. The EV controller uses it
+        # while the SoC sensor is unknown/unavailable instead of reading 0 %.
+        self._last_valid_soc: float | None = None
         # Time-based hysteresis (v0.26.0): timestamps mark when surplus first
         # crossed above/below the min-charge threshold. Cleared on the opposite
         # crossing. The control loop only flips state once the elapsed time
@@ -3614,9 +3617,16 @@ class BatteryArbitrageCoordinator(DataUpdateCoordinator):
         # ---- EV charge controller (v0.26.0) — runs in its own asyncio loop ----
         # Main update just caches the inputs; the decoupled control loop reads
         # the cache at its configured cadence (default 10 s, range 5–60 s).
+        # v1.40.2 — the inverter, planner and learners already skip a 0 SoC
+        # read (v0.61.0 / v0.47.7). The EV controller did not: a sensor dropout
+        # read as 0 % triggered the battery-first gate, and in PV+battery mode
+        # it looked like the battery floor, which stops the car without sun.
+        # Hand it the last valid reading instead.
+        if soc_reliable:
+            self._last_valid_soc = battery_soc
         self._cached_ev_inputs = {
             "evcc_state": evcc_state,
-            "battery_soc": battery_soc,
+            "battery_soc": _ev_soc_input(battery_soc, soc_reliable, self._last_valid_soc),
             "floor_soc": float(floor_soc),
             "ts": datetime.now(),
         }
@@ -12433,6 +12443,19 @@ def _brief_dip_hold_applies(
     """
     return (phases == 3 and target_amps == 0 and last_amps > 0
             and not mode_change_pending and not battery_priority_hold)
+
+
+def _ev_soc_input(
+    battery_soc: float, soc_reliable: bool, last_valid_soc: float | None,
+) -> float:
+    """SoC handed to the EV controller.
+
+    A read of 0 means the sensor had no value. Use the last valid reading
+    then; with none yet (first ticks after a restart) pass the read through.
+    """
+    if soc_reliable or last_valid_soc is None:
+        return battery_soc
+    return last_valid_soc
 
 
 def _temp_bucket(temp_c: float) -> str | None:
