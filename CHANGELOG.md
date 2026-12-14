@@ -9,6 +9,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [1.40.2] — 2026-12-14
+
+### Fixed — the EV controller read a missing battery SoC as 0 %
+
+When the battery SoC sensor was briefly `unknown` or `unavailable`, Solar AI read it as 0 %. The inverter control, the planner and the learners already skip such a read. The EV controller did not. In PV mode the battery-first gate then reported the battery at 0 %. In Solar + battery mode the read looked like the battery floor: the battery stopped supporting the car and the downshift dwell was skipped, so without sun the car stopped or dropped to one phase until the sensor returned.
+
+The EV controller now uses the last valid SoC reading while the sensor has no value. Before the first valid reading after a restart it behaves as before.
+
+---
+
 ## [1.40.1] — 2026-12-11
 
 ### Fixed — PV mode charged the car from the house battery after leaving Full

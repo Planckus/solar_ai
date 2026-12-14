@@ -402,9 +402,13 @@ For installs on a Raspberry Pi / SD card, also enable the [disk-space alarm](#di
 
 ## Recent releases
 
-### v1.40.1 — PV mode no longer charges the car from the house battery after Full
+### v1.40.2 — the EV controller no longer reads a missing battery SoC as 0 %
 
 Per-version detail is in the [CHANGELOG](CHANGELOG.md).
+
+- **Fixed:** while the battery SoC sensor is briefly `unknown` or `unavailable`, the EV controller uses the last valid reading instead of 0 %. In Solar + battery mode a dropout could stop the car or drop it to one phase.
+
+### v1.40.1 — PV mode no longer charges the car from the house battery after Full
 
 - **Fixed:** on the FoxESS Modbus charger, switching from Full to PV with no solar surplus restarted the car at the three-phase minimum from the house battery. The three-phase dip hold now applies only to a session that is already charging.
 - **Supported inverters:** the tested H3-10.0-Smart row lists firmware Master 1.54, Manager 1.36.
