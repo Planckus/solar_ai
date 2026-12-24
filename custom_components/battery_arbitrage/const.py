@@ -587,8 +587,11 @@ WORK_MODE_FORCE_DISCHARGE = "Force Discharge"  # actively discharges the battery
 LEGACY_EXPORT_AUTOMATION = "automation.foxess_export_limit_by_systemtariff"
 
 # EVCC battery mode values
+EVCC_BATTERY_UNKNOWN = "unknown"   # EVCC has not changed the battery mode
 EVCC_BATTERY_NORMAL = "normal"
-EVCC_BATTERY_HOLD = "hold"
+# v1.40.3 — EVCC 0.320.0 renamed "hold" to "holddischarge" and rejects "hold".
+EVCC_BATTERY_HOLD_DISCHARGE = "holddischarge"
+EVCC_BATTERY_HOLD = "hold"         # EVCC before 0.320.0
 EVCC_BATTERY_CHARGE = "charge"
 
 # EV charging modes

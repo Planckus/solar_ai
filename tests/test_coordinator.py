@@ -10,6 +10,7 @@ from custom_components.battery_arbitrage.coordinator import (
     BatteryArbitrageCoordinator,
     _brief_dip_hold_applies,
     _ev_soc_input,
+    _evcc_managing_battery,
     _forecast_slots,
     _forecast_values,
     _rolling_mean,
@@ -1894,3 +1895,69 @@ class TestEvSocInput:
 
     def test_dropout_without_earlier_reading_passes_through(self):
         assert _ev_soc_input(0.0, False, None) == 0.0
+
+
+class TestEvccManagingBattery:
+    """v1.40.3 — EVCC's "unknown" means EVCC has not changed the battery mode."""
+
+    @pytest.mark.parametrize("mode", ["unknown", "normal", "", None])
+    def test_unchanged_mode_is_not_managing(self, mode):
+        assert not _evcc_managing_battery(mode, False)
+
+    @pytest.mark.parametrize(
+        "mode", ["hold", "holddischarge", "charge", "holdcharge", "discharge"])
+    def test_changed_mode_is_managing(self, mode):
+        assert _evcc_managing_battery(mode, False)
+
+    def test_mode_set_by_solar_ai_is_not_managing(self):
+        assert not _evcc_managing_battery("holddischarge", True)
+
+
+class TestEvccHoldName:
+    """v1.40.3 — EVCC 0.320.0 renamed "hold" to "holddischarge" and rejects
+    "hold". The battery lock tries the new name first, then the old one."""
+
+    def _coord(self, accepted):
+        from unittest.mock import AsyncMock, MagicMock
+
+        from custom_components.battery_arbitrage import coordinator as C
+        c = object.__new__(BatteryArbitrageCoordinator)
+        c.hass = MagicMock()
+        c.hass.states.get = MagicMock(return_value=None)
+        c.config = {"evcc_url": "http://evcc:7070"}
+        c._setting = lambda key, default=None: (
+            "hybrid" if key == C.CONF_LIVE_DATA_SOURCE else default)
+        c._ev_battery_locked = False
+        c._we_set_evcc_mode = False
+        c._persist_battery_lock = MagicMock()
+        posted = []
+
+        async def post(session, base, path):
+            posted.append(path.rsplit("/", 1)[1])
+            return posted[-1] in accepted
+
+        c._evcc_post = AsyncMock(side_effect=post)
+        return c, C, posted
+
+    async def _lock(self, c, C):
+        from unittest.mock import MagicMock, patch
+        with patch.object(C, "async_get_clientsession", MagicMock()):
+            await c._set_battery_lock(True)
+
+    async def test_new_evcc_gets_holddischarge(self):
+        c, C, posted = self._coord({"holddischarge"})
+        await self._lock(c, C)
+        assert posted == ["holddischarge"]
+        assert c._we_set_evcc_mode and c._ev_battery_locked
+
+    async def test_old_evcc_falls_back_to_hold(self):
+        c, C, posted = self._coord({"hold"})
+        await self._lock(c, C)
+        assert posted == ["holddischarge", "hold"]
+        assert c._we_set_evcc_mode and c._ev_battery_locked
+
+    async def test_rejected_by_both_is_not_counted_as_set(self):
+        c, C, posted = self._coord(set())
+        await self._lock(c, C)
+        assert posted == ["holddischarge", "hold"]
+        assert not c._we_set_evcc_mode and not c._ev_battery_locked
