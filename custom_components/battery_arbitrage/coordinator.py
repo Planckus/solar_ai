@@ -172,6 +172,8 @@ from .const import (
     EVCC_BATTERY_CHARGE,
     EVCC_BATTERY_NORMAL,
     EVCC_BATTERY_HOLD,
+    EVCC_BATTERY_HOLD_DISCHARGE,
+    EVCC_BATTERY_UNKNOWN,
     EV_MODE_MIN_PV,
     FOXESS_BATTERY_CHARGE_TOTAL,
     FOXESS_GRID_EXPORT_TOTAL,
@@ -2007,12 +2009,14 @@ class BatteryArbitrageCoordinator(DataUpdateCoordinator):
             elif self._ev_effective_mode in (EV_MODE_PV_BATTERY, EV_MODE_FULL):
                 ev_charging_now = True
 
-        # EVCC battery mode: "normal", "hold", or "charge"
+        # EVCC battery mode: "unknown", "normal", "holddischarge" ("hold" before
+        # EVCC 0.320.0), "charge", "holdcharge" or "discharge"
         # If EVCC (not us) has set it to hold/charge, we must not override it
         evcc_battery_mode = evcc_state.get("batteryMode", EVCC_BATTERY_NORMAL)
-        evcc_managing_battery = (
-            evcc_battery_mode != EVCC_BATTERY_NORMAL and not self._we_set_evcc_mode
-        )
+        # v1.40.3 — EVCC reports "unknown" until it changes the mode itself;
+        # EVCC treats that the same as "normal", and so does Solar AI now.
+        evcc_managing_battery = _evcc_managing_battery(
+            evcc_battery_mode, self._we_set_evcc_mode)
 
         # Base house load (subtract EV charging — it's a separate decision)
         base_load_kw = self._house_load_kw(
@@ -4769,13 +4773,17 @@ class BatteryArbitrageCoordinator(DataUpdateCoordinator):
         except Exception as err:
             _LOGGER.warning("Failed to send mode notification: %s", err)
 
-    async def _evcc_post(self, session: aiohttp.ClientSession, base_url: str, path: str) -> None:
+    async def _evcc_post(self, session: aiohttp.ClientSession, base_url: str, path: str) -> bool:
+        """POST to EVCC. Returns True when EVCC accepted the request."""
         try:
             async with session.post(f"{base_url}{path}", timeout=aiohttp.ClientTimeout(total=5)) as resp:
                 if resp.status >= 400:
                     _LOGGER.warning("EVCC POST %s returned %s", path, resp.status)
+                    return False
+                return True
         except Exception as err:
             _LOGGER.error("EVCC POST %s failed: %s", path, err)
+            return False
 
     # ------------------------------------------------------------------ #
     # Learning models                                                       #
@@ -9239,12 +9247,20 @@ class BatteryArbitrageCoordinator(DataUpdateCoordinator):
                     if not evcc_url:
                         raise RuntimeError("No EVCC URL configured")
                     session = async_get_clientsession(self.hass)
-                    await self._evcc_post(
-                        session, evcc_url,
-                        f"{EVCC_API_BATTERY_MODE}/{EVCC_BATTERY_HOLD}",
-                    )
+                    # v1.40.3 — EVCC 0.320.0 and later accept only
+                    # "holddischarge"; older versions only "hold". Try the
+                    # new name first. A rejected POST no longer counts as set.
+                    held = None
+                    for mode_name in (EVCC_BATTERY_HOLD_DISCHARGE, EVCC_BATTERY_HOLD):
+                        if await self._evcc_post(
+                                session, evcc_url,
+                                f"{EVCC_API_BATTERY_MODE}/{mode_name}"):
+                            held = mode_name
+                            break
+                    if held is None:
+                        raise RuntimeError("EVCC rejected holddischarge and hold")
                     self._we_set_evcc_mode = True
-                    mechanisms_ok.append("EVCC batteryMode=hold")
+                    mechanisms_ok.append(f"EVCC batteryMode={held}")
                 except Exception as err:  # noqa: BLE001
                     mechanisms_failed.append(f"EVCC batteryMode ({err})")
 
@@ -12443,6 +12459,18 @@ def _brief_dip_hold_applies(
     """
     return (phases == 3 and target_amps == 0 and last_amps > 0
             and not mode_change_pending and not battery_priority_hold)
+
+
+def _evcc_managing_battery(battery_mode: str | None, we_set_mode: bool) -> bool:
+    """Whether EVCC itself has changed the house battery's mode.
+
+    EVCC reports "unknown" until it changes the mode and treats it like
+    "normal". Only a mode Solar AI did not set counts as EVCC managing it.
+    """
+    if we_set_mode:
+        return False
+    return (battery_mode or EVCC_BATTERY_UNKNOWN) not in (
+        EVCC_BATTERY_NORMAL, EVCC_BATTERY_UNKNOWN)
 
 
 def _ev_soc_input(

@@ -9,6 +9,20 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [1.40.3] — 2026-12-24
+
+### Fixed — grid charging and export skipped while EVCC reported battery mode `unknown`
+
+On the EVCC and Hybrid data sources, Solar AI treated every EVCC battery mode other than `normal` as EVCC controlling the battery, and then skipped grid charging and export. EVCC reports `unknown` until it changes the mode itself, for example after EVCC restarts, and treats `unknown` the same as `normal`. The plan still showed the buys, but none were carried out, and the status read "EVCC managing battery (unknown) — not overriding".
+
+`unknown` and a missing value now count as `normal`. Solar AI still backs off when EVCC has set another mode itself.
+
+### Fixed — battery lock in Full EV mode on EVCC 0.320.0 and later
+
+EVCC 0.320.0 renamed the battery mode `hold` to `holddischarge` and rejects `hold`. When the EV controller locks the house battery in Full mode on the EVCC or Hybrid data source, Solar AI now sends `holddischarge` and falls back to `hold` for older EVCC versions. A mode that EVCC rejects is no longer counted as set. The lock through Max Discharge Current was not affected.
+
+---
+
 ## [1.40.2] — 2026-12-14
 
 ### Fixed — the EV controller read a missing battery SoC as 0 %

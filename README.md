@@ -402,9 +402,14 @@ For installs on a Raspberry Pi / SD card, also enable the [disk-space alarm](#di
 
 ## Recent releases
 
-### v1.40.2 — the EV controller no longer reads a missing battery SoC as 0 %
+### v1.40.3 — grid charging and export with EVCC battery mode `unknown`, `holddischarge` for newer EVCC
 
 Per-version detail is in the [CHANGELOG](CHANGELOG.md).
+
+- **Fixed:** on the EVCC and Hybrid data sources, Solar AI took EVCC's battery mode `unknown` as EVCC controlling the battery and skipped every planned grid charge and export. `unknown` now counts as `normal`, as it does in EVCC.
+- **Fixed:** EVCC 0.320.0 renamed the battery mode `hold` to `holddischarge` and rejects `hold`. The battery lock in Full EV mode sends `holddischarge` and falls back to `hold` for older EVCC versions.
+
+### v1.40.2 — the EV controller no longer reads a missing battery SoC as 0 %
 
 - **Fixed:** while the battery SoC sensor is briefly `unknown` or `unavailable`, the EV controller uses the last valid reading instead of 0 %. In Solar + battery mode a dropout could stop the car or drop it to one phase.
 
@@ -1169,7 +1174,7 @@ EV-aware features run in EVCC and Hybrid live-data modes. In FoxESS-only mode th
 | Hourly probability | Exponential smoothing over ~8 days. Shown on the dashboard; since v1.31.2 it does not affect battery buying. |
 | Max charge rate | ~20-sample EMA from full-speed sessions only (≥ 80% of current learned max). Solar-throttled sessions excluded. |
 | Battery-bypass model | EVCC's setting "battery does not feed the EV" is honoured. |
-| EVCC battery mode | Not changed during grid charging or export. When EVCC controls a FoxESS battery, its `hold` switches remote control off, sets Self Use and writes 0 A to Max Discharge Current, which cancels Force Charge and Force Discharge. Set to `hold` only while the EV controller locks the battery in Full mode. If EVCC has independently taken control, the integration backs off. |
+| EVCC battery mode | Not changed during grid charging or export. When EVCC controls a FoxESS battery, its `hold` switches remote control off, sets Self Use and writes 0 A to Max Discharge Current, which cancels Force Charge and Force Discharge. Set to `holddischarge` (`hold` on EVCC before 0.320.0) only while the EV controller locks the battery in Full mode. If EVCC has independently changed the mode, the integration backs off. `unknown`, which EVCC reports until it changes the mode itself, counts as `normal`. |
 
 ### EV charge controller (opt-in)
 
